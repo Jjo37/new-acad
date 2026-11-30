@@ -672,6 +672,10 @@ function callLLM(cfg, messages, timeoutMs, model, signal, onLog) {
   let params = stripUnsupportedParams(cfg, modelName, {
     model: modelName,
     messages,
+    // 2026-11-30: 显式声明非流式。有的自建网关（例如校内 aigw）不带 stream 时会默认走 SSE，
+    // 我们这条路径是按「整包 JSON」解析的，收到 SSE 就会报「LLM 响应解析失败: data: {...}」。
+    // 官方云本来就默认非流式，加这一行对它们是等价行为。
+    stream: false,
     tools: localizeToolSchema([CAD_CALL_TOOL, CALC_TOOL, MCP_CALL_TOOL, ...getFileTools(), ...MEMORY_TOOLS, ...KNOWLEDGE_TOOLS, ...PLAN_TOOLS, ...RECIPE_TOOLS]),
     tool_choice: 'auto',
     temperature: 0.2
@@ -731,6 +735,73 @@ function callLLM(cfg, messages, timeoutMs, model, signal, onLog) {
  * @param {URL} u 完整 endpoint
  * @param {object} params 请求体对象（调用方负责已剥离不支持的字段）
  */
+/**
+ * 2026-11-30：把 OpenAI 兼容的 SSE 流聚合成一个 chat.completion 形状。
+ * 存在的原因：部分自建网关/推理服务（vLLM、校内 aigw 之类）即使请求里写 stream:false，
+ * 也照样回 `data: {...}\n\n`。调用方只需要最终结果，不需要增量。
+ *
+ * 聚合规则（照 OpenAI 流的语义）：
+ *   - `data:` 后的载荷逐块 JSON.parse；`[DONE]` 结束；`:` 开头的注释行、`event:`/`id:`/`retry:` 一律跳过
+ *   - 正文按 choices[i] 分别累加 delta.content
+ *   - tool_calls 按 delta.tool_calls[].index 聚合：id/name 只取首次出现的值，arguments 分片字符串累加
+ *   - 单块坏掉不整体失败（跳过），但一个可解析块都没有就报错
+ */
+function parseSseChatCompletion(raw) {
+  const lines = String(raw || '').split(/\r?\n/);
+  const byIndex = new Map();
+  const out = { id: '', object: 'chat.completion', created: 0, model: '', choices: [], usage: null };
+  let chunks = 0;
+  let sawDone = false;
+  for (const line of lines) {
+    const s = line.trim();
+    if (!s || s.startsWith(':')) continue;
+    if (!s.startsWith('data:')) continue;
+    const payload = s.slice(5).trim();
+    if (!payload) continue;
+    if (payload === '[DONE]') { sawDone = true; continue; }
+    let j;
+    try { j = JSON.parse(payload); } catch (_) { continue; }
+    if (!j || typeof j !== 'object') continue;
+    chunks += 1;
+    if (j.id && !out.id) out.id = j.id;
+    if (j.model && !out.model) out.model = j.model;
+    if (j.created && !out.created) out.created = j.created;
+    if (j.usage) out.usage = j.usage;
+    const ch = Array.isArray(j.choices) ? j.choices[0] : null;
+    if (!ch || typeof ch !== 'object') continue;
+    const idx = typeof ch.index === 'number' ? ch.index : 0;
+    let slot = byIndex.get(idx);
+    if (!slot) { slot = { role: 'assistant', content: '', tool_calls: [], finish_reason: null }; byIndex.set(idx, slot); }
+    const d = ch.delta || ch.message || {};
+    if (typeof d.role === 'string') slot.role = d.role;
+    if (typeof d.content === 'string') slot.content += d.content;
+    else if (Array.isArray(d.content)) {
+      for (const p of d.content) if (p && typeof p.text === 'string') slot.content += p.text;
+    }
+    if (Array.isArray(d.tool_calls)) {
+      for (const tc of d.tool_calls) {
+        const ti = typeof tc.index === 'number' ? tc.index : slot.tool_calls.length;
+        while (slot.tool_calls.length <= ti) slot.tool_calls.push({ id: '', type: 'function', function: { name: '', arguments: '' } });
+        const tgt = slot.tool_calls[ti];
+        if (tc.id) tgt.id = tc.id;
+        if (tc.type) tgt.type = tc.type;
+        const f = tc.function || {};
+        if (typeof f.name === 'string' && f.name && !tgt.function.name) tgt.function.name = f.name;
+        if (typeof f.arguments === 'string') tgt.function.arguments += f.arguments;
+      }
+    }
+    if (ch.finish_reason) slot.finish_reason = ch.finish_reason;
+  }
+  if (!chunks) throw new Error(sawDone ? '只收到 [DONE]，没有任何数据块' : '没有任何可解析的 data 块');
+  out.choices = [...byIndex.entries()].sort((a, b) => a[0] - b[0]).map(([i, slot]) => {
+    const message = { role: slot.role || 'assistant', content: slot.content };
+    if (slot.tool_calls.length) message.tool_calls = slot.tool_calls;
+    return { index: i, message, finish_reason: slot.finish_reason };
+  });
+  if (!out.choices.length) out.choices.push({ index: 0, message: { role: 'assistant', content: '' }, finish_reason: 'stop' });
+  return out;
+}
+
 function postJson(u, apiKey, params, timeoutMs, signal) {
   const body = JSON.stringify(params);
   return new Promise((resolve, reject) => {
@@ -748,6 +819,7 @@ function postJson(u, apiKey, params, timeoutMs, signal) {
       }
     }, (res) => {
       let data = '';
+      const ct = res.headers && res.headers['content-type'];   // 2026-11-30: SSE 兜底判断用
       res.on('data', (c) => data += c);
       res.on('end', () => {
         if (res.statusCode >= 400) {
@@ -756,7 +828,17 @@ function postJson(u, apiKey, params, timeoutMs, signal) {
           err.apiBody = data;
           return reject(err);
         }
-        try { resolve(JSON.parse(data)); } catch (e) { reject(new Error('LLM 响应解析失败: ' + data.slice(0, 300))); }
+        // 2026-11-30: 先按整包 JSON 解析（官方云的唯一路径，行为与本版之前完全一致）；
+        // 只有解析失败且响应体/头看起来是 SSE 时才走兜底，所以能用的服务商一个字节都不受影响。
+        try { resolve(JSON.parse(data)); return; } catch (e) { /* fall through to the SSE check below */ }
+        const looksSse = /text\/event-stream/i.test(String(ct || '')) || /^\s*(data:|event:)/.test(String(data || ''));
+        if (!looksSse) { reject(new Error('LLM 响应解析失败: ' + data.slice(0, 300))); return; }
+        if (process.env.LLM_SSE_FALLBACK === '0') {
+          reject(new Error('LLM 返回了 SSE 流（对面强制流式），但兜底解析已按 LLM_SSE_FALLBACK=0 关闭。原始前 300 字: ' + data.slice(0, 300)));
+          return;
+        }
+        try { resolve(parseSseChatCompletion(data)); }
+        catch (e2) { reject(new Error('LLM 返回了 SSE 流但解析失败（' + e2.message + '）。原始前 300 字: ' + data.slice(0, 300))); }
       });
     });
     req.on('error', (e) => reject(new Error('LLM 请求失败: ' + e.message)));
@@ -787,6 +869,7 @@ async function probeModel(cfg, onLog) {
   let params = stripUnsupportedParams(cfg, cfg.model, {
     model: cfg.model,
     messages: [{ role: 'user', content: 'ping（只回 ok 两个字）' }],
+    stream: false,   // 2026-11-30: 与对话同源，避免自建网关默认流式
     tools: [{ type: 'function', function: { name: 'ping_tool', description: 'health check, never call this', parameters: { type: 'object', properties: {} } } }],
     tool_choice: 'auto',
     temperature: 0.2,
@@ -1519,7 +1602,7 @@ function validateToolGroups(messages) {
   return problems;
 }
 
-module.exports = { handleMessage, SYSTEM_PROMPT, callLLM, probeModel, diagnoseLlmError, loadMemory, saveMemory, revertMemory, loadKnowledge, loadKnowledgeIndex, loadMemoryIndex, loadUserKbIndex, summarizeCalls, renderHistory, loadCheckpoint, saveCheckpoint, clearCheckpoint, checkpointFileFor, persistCompactionCheckpoint, ingestUserKnowledge, searchUserKnowledge, MEMORY_FILE, KNOWLEDGE_FILE, clearActivePlan, hasActivePlan, consumeNewTask, estimateMessagesBytes, validateToolGroups, spillIfLarge, spillLargestToolMsg };
+module.exports = { handleMessage, SYSTEM_PROMPT, callLLM, probeModel, parseSseChatCompletion, diagnoseLlmError, loadMemory, saveMemory, revertMemory, loadKnowledge, loadKnowledgeIndex, loadMemoryIndex, loadUserKbIndex, summarizeCalls, renderHistory, loadCheckpoint, saveCheckpoint, clearCheckpoint, checkpointFileFor, persistCompactionCheckpoint, ingestUserKnowledge, searchUserKnowledge, MEMORY_FILE, KNOWLEDGE_FILE, clearActivePlan, hasActivePlan, consumeNewTask, estimateMessagesBytes, validateToolGroups, spillIfLarge, spillLargestToolMsg };
 
 // 2026-08-11: 供 relay 外部调用（/plan/clear 端点 + /clear all 联动）
 function clearActivePlan(project) { activePlan = null; try { savePlanFile(project); } catch (_) { /* best-effort: 删计划文件失败不阻塞 */ } clearCheckpoint(project); }   // 2026-11-13: 计划清了=任务结束，检查点一并清（防下次误当续接）

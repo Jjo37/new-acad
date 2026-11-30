@@ -13,6 +13,25 @@ $ErrorActionPreference = 'Stop'
 $dist = Join-Path $Root 'dist'
 if (-not (Test-Path $dist)) { throw "dist not found: $dist (run build-dist.ps1 first)" }
 $bundle = Join-Path $Out 'new-acad.bundle'
+# 2026-11-30: the user guide must match the version being packaged.
+# It used to be copied with "Get-ChildItem $dist -Filter *.html | Select -First 1", so a stale
+# dist silently shipped an old manual -- v1.18.1 bundles carried the v1.15.0 guide and nobody
+# noticed until a user opened it. Fail fast here instead of shipping a wrong manual.
+$pkgPath = Join-Path $Root 'package.json'
+if (-not (Test-Path $pkgPath)) { throw "package.json not found: $pkgPath" }
+$pkgVersion = ([regex]::Match([System.IO.File]::ReadAllText($pkgPath), '"version"\s*:\s*"([^"]+)"')).Groups[1].Value
+if (-not $pkgVersion) { throw "cannot read version from $pkgPath" }
+$guide = Get-ChildItem (Join-Path $Root 'dist') -Filter *.html -File | Select-Object -First 1
+if ($guide) {
+  $guideText = [System.IO.File]::ReadAllText($guide.FullName)
+  $guideVers = @([regex]::Matches($guideText, 'new-acad-setup-v?([0-9]+\.[0-9]+\.[0-9]+)\.exe') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+  if ($guideVers.Count -eq 0) { throw ("user guide has no install-package version reference: " + $guide.Name) }
+  if (($guideVers -join ',') -ne $pkgVersion) {
+    throw ("user guide version mismatch: " + $guide.Name + " says " + ($guideVers -join ',') + " / package.json says " + $pkgVersion + " -- rebuild dist first (build-dist.ps1)")
+  }
+  Write-Host ("[0/5] guide version OK (" + $pkgVersion + ") <- " + $guide.Name)
+}
+
 $contents = Join-Path $bundle 'Contents'
 
 Write-Host "[1/5] clean $Out"

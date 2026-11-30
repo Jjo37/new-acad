@@ -34,8 +34,37 @@ public static partial class HankPalette
     private static RichTextBox msgs;
     private static TextBox input;
     private static Label statusLbl;
-    private static HttpClient hc = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+    private static HttpClient hc = NewLocalHttpClient(TimeSpan.FromSeconds(3));
     private static string relayUrl = "http://127.0.0.1:" + PluginRuntime.RelayPort;
+    // 2026-11-30 (客户报 0xE5 之后定): 本地回环请求一律不走系统/环境代理。
+    // 实测 .NET 8：设了 HTTP_PROXY 时默认 handler 连 127.0.0.1 也会转发出去，
+    // 代理回一句中文 -> JsonDocument.Parse 抛「0xE5 is an invalid start of a value」。
+    // 面板和 relay 都在本机，走代理毫无意义。
+    internal static HttpClient NewLocalHttpClient(TimeSpan timeout)
+    {
+        var handler = new System.Net.Http.SocketsHttpHandler { UseProxy = false };
+        return new HttpClient(handler, true) { Timeout = timeout };
+    }
+
+    // 2026-11-30: 错误里带上响应体前 80 字。以前只把 .NET 的字节错误甩给用户，
+    // 客户和我都看不出是哪一环、对面回的是什么。
+    private static string DescribeBody(string body)
+    {
+        var s = (body ?? "").Trim().Replace('\r', ' ').Replace('\n', ' ');
+        return s.Length > 80 ? s.Substring(0, 80) + "..." : s;
+    }
+
+    internal static System.Text.Json.JsonDocument ParseRelayJson(string body, string what, int status)
+    {
+        try { return System.Text.Json.JsonDocument.Parse(body); }
+        catch (System.Text.Json.JsonException)
+        {
+            throw new SysExc(Loc.T(
+                what + " 返回的不是 JSON（HTTP " + status + "，前 80 字：" + DescribeBody(body) + "）。多半是端口被别的程序占用，或本机代理/安全软件劫持了 127.0.0.1 请求。",
+                what + " did not return JSON (HTTP " + status + ", first 80 chars: " + DescribeBody(body) + "). Usually another program holds the port, or a local proxy/VPN is hijacking 127.0.0.1."));
+        }
+    }
+
 
     // 2026-11-02 (P2.5): 信任豁免的「本会话」= CAD 会话（Bro 选 B）。
     // 这个 id 在 CAD 进程启动时生成：关 CAD 再开就换新 id → 豁免自动失效；
@@ -63,7 +92,7 @@ public static partial class HankPalette
     // 进度改成 relay 通过 /replies/stream 实时推送，10s 轮询降级为兜底
     private static string statusBase = "";
     private static string progressText = "";
-    private static HttpClient sseHc = new HttpClient { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+    private static HttpClient sseHc = NewLocalHttpClient(System.Threading.Timeout.InfiniteTimeSpan);
     private static System.Threading.CancellationTokenSource sseCts;
     private static int waitSeq = 0;
 
@@ -603,7 +632,7 @@ public static partial class HankPalette
         var lblP = new Label { Text = Loc.T("选择模型", "Provider"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.FromArgb(166, 227, 161), Font = font };
         var lblM = new Label { Text = Loc.T("模型", "Model"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.FromArgb(166, 227, 161), Font = font };
         providerCbo = new ComboBox { Dock = DockStyle.Fill, Margin = new Padding(2), DropDownStyle = ComboBoxStyle.DropDownList, Font = font };
-        modelCbo = new ComboBox { Dock = DockStyle.Fill, Margin = new Padding(2), DropDownStyle = ComboBoxStyle.DropDownList, Font = font };
+        modelCbo = new ComboBox { Dock = DockStyle.Fill, Margin = new Padding(2), DropDownStyle = ComboBoxStyle.DropDown, Font = font };   // 2026-11-30: 允许手输模型名（自建/校内网关不保证有 /models）
         StyleCombo(providerCbo);
         StyleCombo(modelCbo);
         apiKeyBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(2), UseSystemPasswordChar = true, BackColor = Color.FromArgb(30, 30, 46), ForeColor = Color.FromArgb(205, 214, 244), BorderStyle = BorderStyle.FixedSingle, Font = font, PlaceholderText = "API Key" };
@@ -791,6 +820,15 @@ public static partial class HankPalette
             var models = GetModelsForProvider(id);
             foreach (var m in models) modelCbo.Items.Add(m);
             if (modelCbo.Items.Count > 0) modelCbo.SelectedIndex = 0;
+            // 2026-11-30: 自定义服务商（自建 DeepSeek / 校内网关）不保证有 /models，模型名必须能手输
+            if (id == "custom")
+            {
+                modelCbo.Text = "";
+                if (string.IsNullOrEmpty(baseUrlBox.Text.Trim()))
+                    SetStatus(Loc.T("● 填 baseUrl + Key 后点「测试」会自动拉模型；也可以直接手输模型名",
+                                     "● Fill baseUrl + key then press Test to fetch models; you can also type a model name"),
+                              Color.FromArgb(249, 226, 175));
+            }
             // 2026-10-15: 动态拉取（用当前已保存的 key；先填 key 再切服务商时也能用到）
             if (id != "custom" || !string.IsNullOrEmpty(baseUrlBox.Text.Trim()))
                 await RefreshModelsDynamicAsync(id, id == "custom" ? baseUrlBox.Text.Trim() : GetBaseUrlFor(id), apiKeyBox.Text.Trim());
@@ -914,8 +952,17 @@ public static partial class HankPalette
         try
         {
             var resp = await hc.GetAsync(relayUrl + "/llm/options");
-            if (!resp.IsSuccessStatusCode) return;
-            var doc = System.Text.Json.JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            var optBody = await resp.Content.ReadAsStringAsync();
+            if (!resp.IsSuccessStatusCode)
+            {
+                // 2026-11-30: 以前这里静默 return -> 客户看到的就是「服务商/模型下拉全空，且没有任何原因」
+                SetStatus(Loc.T("● 读不到 AI 配置（HTTP " + (int)resp.StatusCode + "）：" + DescribeBody(optBody),
+                                 "● Cannot read the AI config (HTTP " + (int)resp.StatusCode + "): " + DescribeBody(optBody)),
+                          Color.FromArgb(243, 139, 168));
+                PluginLog.Warn("Palette", "GET /llm/options failed: HTTP " + (int)resp.StatusCode + " body=" + DescribeBody(optBody));
+                return;
+            }
+            var doc = ParseRelayJson(optBody, "GET /llm/options", (int)resp.StatusCode);
             if (!doc.RootElement.TryGetProperty("presets", out var presets)) return;
             llmPresets.Clear();
             providerCbo.Items.Clear();
@@ -970,7 +1017,11 @@ public static partial class HankPalette
             }
             cfgLoaded = true;
         }
-        catch (System.Exception ex) { PluginLog.Warn("Palette", "loading the palette config failed: " + ex.Message); }
+        catch (System.Exception ex)
+        {
+            PluginLog.Warn("Palette", "loading the palette config failed: " + ex.Message);
+            SetStatus("● " + ex.Message, Color.FromArgb(243, 139, 168));   // 2026-11-30: 配置加载失败必须可见
+        }
     }
 
     // 加载已有项目列表到下拉（2026-08-17：GET /projects）
@@ -1008,7 +1059,9 @@ public static partial class HankPalette
     private static async System.Threading.Tasks.Task TestLlmConnectionAsync()
     {
         if (providerCbo.SelectedItem is not KeyValuePair<string, string> prov) { SetStatus(Loc.T("● 请选服务商", "● Select a provider"), Color.FromArgb(249, 226, 175)); return; }
-        var model = modelCbo.SelectedItem as string;
+        // 2026-11-30: 模型框现在可编辑，Text 才是用户真正选的/输入的
+        var model = (modelCbo.Text ?? "").Trim();
+        if (model.Length == 0) model = modelCbo.SelectedItem as string;
         if (string.IsNullOrEmpty(model)) { SetStatus(Loc.T("● 请选模型", "● Select a model"), Color.FromArgb(249, 226, 175)); return; }
         var payload = new System.Collections.Generic.Dictionary<string, string>
         {
@@ -1051,7 +1104,9 @@ public static partial class HankPalette
     private static async System.Threading.Tasks.Task SaveLlmConfigAsync()
     {
         if (providerCbo.SelectedItem is not KeyValuePair<string, string> prov) { SetStatus(Loc.T("● 请选服务商", "● Select a provider"), Color.FromArgb(249, 226, 175)); return; }
-        var model = modelCbo.SelectedItem as string;
+        // 2026-11-30: 模型框现在可编辑，Text 才是用户真正选的/输入的
+        var model = (modelCbo.Text ?? "").Trim();
+        if (model.Length == 0) model = modelCbo.SelectedItem as string;
         if (string.IsNullOrEmpty(model)) { SetStatus(Loc.T("● 请选模型", "● Select a model"), Color.FromArgb(249, 226, 175)); return; }
         var key = apiKeyBox.Text.Trim();
         // 2026-08-10: key 可为空——仅改轮数等配置时无需重填（relay 端: 空 key 且无历史配置才报错）
@@ -1121,7 +1176,11 @@ public static partial class HankPalette
             if (!string.IsNullOrEmpty(cur) && ids.Contains(cur)) modelCbo.SelectedItem = cur;
             else modelCbo.SelectedIndex = 0;
         }
-        catch (System.Exception ex) { PluginLog.Warn("Palette", "failed to fetch models dynamically (POST /llm/models); using presets: " + ex.Message); }
+        catch (System.Exception ex)
+        {
+            PluginLog.Warn("Palette", "failed to fetch models dynamically (POST /llm/models); using presets: " + ex.Message);
+            SetStatus(Loc.T("● 拉模型列表失败: ", "● Fetching the model list failed: ") + ex.Message, Color.FromArgb(249, 226, 175));   // 2026-11-30: 拉不到要说出来，别静默留空
+        }
     }
 
     // 2026-10-15: 清除已保存的 AI 配置（服务商/模型/Key）
@@ -1224,7 +1283,7 @@ public static partial class HankPalette
             var url = "http://127.0.0.1:" + PluginRuntime.RelayPort + "/health";
             var body = System.Threading.Tasks.Task.Run(() =>
             {
-                using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+                using var http = NewLocalHttpClient(TimeSpan.FromSeconds(2));
                 return http.GetStringAsync(url).GetAwaiter().GetResult();
             }).GetAwaiter().GetResult();
             var node = System.Text.Json.Nodes.JsonNode.Parse(body);

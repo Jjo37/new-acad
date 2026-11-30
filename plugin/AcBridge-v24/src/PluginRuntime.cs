@@ -243,7 +243,7 @@ public static class PluginRuntime
         var url = "http://127.0.0.1:" + port + "/health";
         var body = System.Threading.Tasks.Task.Run(() =>
         {
-          using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMilliseconds(900) };
+          using var http = new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler { UseProxy = false }, true) { Timeout = System.TimeSpan.FromMilliseconds(900) };
           return http.GetStringAsync(url).GetAwaiter().GetResult();
         }).GetAwaiter().GetResult();
         var node = System.Text.Json.Nodes.JsonNode.Parse(body);

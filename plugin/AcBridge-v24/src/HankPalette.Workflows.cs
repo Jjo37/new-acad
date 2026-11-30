@@ -37,7 +37,7 @@ public static partial class HankPalette
     private static Button toolsClearBtn;
 
     // 回放/导出可能跑几十秒（13 步只读任务实测 ~1s，但换图后可能更慢），默认 3s 的 hc 会超时 —— 单独一个客户端。
-    private static readonly HttpClient wfHc = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
+    private static readonly HttpClient wfHc = NewLocalHttpClient(TimeSpan.FromSeconds(90));
 
     // ---------------- 列 ----------------
     private static void BuildWorkflowColumns()

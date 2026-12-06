@@ -277,15 +277,19 @@ internal static class FontAudit
 
       var primary = (rec.FileName ?? "").Trim();
       var big = (rec.BigFontFileName ?? "").Trim();
+      var isTtf = primary.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase)
+               || primary.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase)
+               || primary.EndsWith(".otf", StringComparison.OrdinalIgnoreCase);
       string? typeFace = null;
-      if (primary.Length == 0)
+      if (primary.Length == 0 || isTtf)
       {
         try { var tf = rec.Font.TypeFace; if (!string.IsNullOrWhiteSpace(tf)) typeFace = tf.Trim(); }
-        catch (System.Exception) { /* FontDescriptor 不可读时按未知处理 */ }
+        catch (System.Exception) { /* FontDescriptor unreadable -> unknown */ }
       }
-      if (primary.Length > 0) res.ShxStyleCount++;
+      if (isTtf) res.TtfStyleCount++;
+      else if (primary.Length > 0) res.ShxStyleCount++;
       else if (typeFace != null) res.TtfStyleCount++;
-      styles.Add((rec.Name ?? "", primary.Length == 0 ? null : primary, big.Length == 0 ? null : big, typeFace));
+      styles.Add((rec.Name ?? "", isTtf || primary.Length == 0 ? null : primary, big.Length == 0 ? null : big, typeFace));
     }
 
     // 第一遍：只找缺失（便宜）。有缺失且 deep=true 时再做文字用量统计。
@@ -338,13 +342,72 @@ internal static class FontAudit
     return res;
   }
 
-  private sealed class StyleUsage
+  // 2026-12-05: public-to-the-plugin view of TextStyleTable, shared by
+  // listTextStyles / setTextStyleFont. AuditCore keeps its own compact tuple
+  // loop; this row type is for the text-style API surface.
+  internal sealed class TextStyleRow
+  {
+    public string Name = "";
+    public string? Primary;
+    public string? BigFont;
+    public string? TypeFace;
+    public bool PrimaryResolved;
+    public bool BigFontResolved;
+    public bool TypeFaceResolved = true;
+    public bool IsTtf;
+    public double Height;
+    public double WidthFactor = 1.0;
+  }
+
+  internal static List<TextStyleRow> ListTextStyles(Database db, Transaction tr)
+  {
+    var rows = new List<TextStyleRow>();
+    var tst = (TextStyleTable)tr.GetObject(db.TextStyleTableId, OpenMode.ForRead);
+    foreach (ObjectId id in tst)
+    {
+      TextStyleTableRecord rec;
+      try { rec = (TextStyleTableRecord)tr.GetObject(id, OpenMode.ForRead); }
+      catch (System.Exception) { continue; }
+
+      var primary = (rec.FileName ?? "").Trim();
+      var big = (rec.BigFontFileName ?? "").Trim();
+      string? typeFace = null;
+      try { var tf = rec.Font.TypeFace; if (!string.IsNullOrWhiteSpace(tf)) typeFace = tf.Trim(); }
+      catch (System.Exception) { /* unreadable FontDescriptor -> unknown */ }
+
+      // 2026-12-05: a TrueType style's FileName is stored as "<face>.ttf" (or .ttc)
+      // and the real family name (e.g. 宋体) is in Font.TypeFace. Treating that
+      // FileName as an SHX name made auditFonts/listTextStyles report every TTF
+      // style as "missing".
+      var isTtf = primary.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase)
+               || primary.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase)
+               || primary.EndsWith(".otf", StringComparison.OrdinalIgnoreCase);
+
+      var row = new TextStyleRow
+      {
+        Name = rec.Name ?? "",
+        Primary = primary.Length == 0 ? null : primary,
+        BigFont = big.Length == 0 ? null : big,
+        TypeFace = typeFace,
+        IsTtf = isTtf,
+        PrimaryResolved = isTtf || primary.Length == 0 || ResolveFont(primary, db) != null,
+        BigFontResolved = big.Length == 0 || ResolveFont(big, db) != null,
+        TypeFaceResolved = typeFace == null || TtfInstalled(typeFace),
+      };
+      try { row.Height = rec.TextSize; } catch (System.Exception) { }
+      try { row.WidthFactor = rec.XScale; } catch (System.Exception) { }
+      rows.Add(row);
+    }
+    return rows;
+  }
+
+  internal sealed class StyleUsage
   {
     public int Count;
     public bool HasNonAscii;
   }
 
-  private static Dictionary<string, StyleUsage> CollectUsage(Database db, Transaction tr, int maxEntities, out int scanned, out bool truncated)
+  internal static Dictionary<string, StyleUsage> CollectUsage(Database db, Transaction tr, int maxEntities, out int scanned, out bool truncated)
   {
     var map = new Dictionary<string, StyleUsage>(StringComparer.OrdinalIgnoreCase);
     scanned = 0;
@@ -549,15 +612,39 @@ internal static class FontAudit
     return null;
   }
 
-  private static bool TtfInstalled(string typeFace)
+  internal static bool TtfInstalled(string typeFace)
   {
+    if (string.IsNullOrWhiteSpace(typeFace)) return false;
+    var face = typeFace.Trim();
+    var family = Path.GetFileNameWithoutExtension(face);
     try
     {
       using var col = new System.Drawing.Text.InstalledFontCollection();
       foreach (var f in col.Families)
-        if (string.Equals(f.Name, typeFace, StringComparison.OrdinalIgnoreCase)) return true;
+      {
+        if (string.Equals(f.Name, face, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(f.Name, family, StringComparison.OrdinalIgnoreCase)) return true;
+      }
     }
     catch (System.Exception) { return true; }   // 探测不了就别报缺
+
+    // 2026-12-05: InstalledFontCollection returns localized family names on
+    // Chinese Windows (e.g. SimSun can appear as a different display name).
+    // A font file in the Windows/user font directory is the authoritative fact.
+    foreach (var dir in new[]
+    {
+      Environment.GetFolderPath(Environment.SpecialFolder.Fonts),
+      Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts"),
+      Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Windows", "Fonts"),
+    })
+    {
+      if (string.IsNullOrWhiteSpace(dir)) continue;
+      foreach (var ext in new[] { ".ttf", ".ttc", ".otf" })
+      {
+        try { if (File.Exists(Path.Combine(dir, family + ext))) return true; }
+        catch (System.Exception) { }
+      }
+    }
     return false;
   }
 

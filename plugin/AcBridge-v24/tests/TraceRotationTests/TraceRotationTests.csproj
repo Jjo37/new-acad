@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 2026-12-05: trace 轮转/压缩/清理的单测 —— 只编译零 Autodesk 依赖的 TraceFiles.cs，
+       可在没有 CAD 的机器/CI 上跑（与 UnitSystemTests 同一套路）。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>TraceRotationTests</AssemblyName>
+    <RootNamespace>Civil3DMcpPlugin.Tests</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\TraceFiles.cs" />
+  </ItemGroup>
+</Project>

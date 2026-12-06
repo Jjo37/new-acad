@@ -827,6 +827,9 @@ public static class PluginRuntime
       {
         if (jv.TryGetValue<bool>(out var b)) return b ? 1 : 0;
         if (jv.TryGetValue<string>(out var s) && int.TryParse(s, out var n)) return n;
+        // 2026-12-01: JsonValue<int>/<long>（C# 侧自己构造的节点）不走 double 分支 —— TryGetValue<double> 对它是 false
+        if (jv.TryGetValue<int>(out var i32)) return i32;
+        if (jv.TryGetValue<long>(out var i64) && i64 >= int.MinValue && i64 <= int.MaxValue) return (int)i64;
         if (jv.TryGetValue<double>(out var d) && d == Math.Floor(d) && d >= int.MinValue && d <= int.MaxValue) return (int)d;
       }
     }
@@ -847,6 +850,9 @@ public static class PluginRuntime
       {
         if (jv.TryGetValue<bool>(out var b)) return b ? 1.0 : 0.0;
         if (jv.TryGetValue<string>(out var s) && double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d)) return d;
+        // 2026-12-01: 同上，int/long 节点要先单独取
+        if (jv.TryGetValue<int>(out var i32)) return i32;
+        if (jv.TryGetValue<long>(out var i64)) return i64;
         if (jv.TryGetValue<double>(out var dd)) return dd;
       }
     }

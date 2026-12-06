@@ -81,6 +81,31 @@ const CONTRACTS = [
     note: '批量加变坡点；curveLength>0 时同时建对称抛物线竖曲线。profileName 必须**已存在**（本方法不新建 profile），先用 createProfileFromSurface 或复用现有 profile',
     ex: { alignmentName: 'MAIN', profileName: 'FG-DESIGN', items: [{ station: 0, elevation: 1161.077, curveLength: 0 }] },
   },
+  {
+    name: 'createTypicalSection',
+    req: [
+      ['halfCarriage', '数字（米，中心线→ETW）'],
+      ['layers', '数组 [{name?, thickness}]，自上而下 1–4 层'],
+    ],
+    opt: [
+      ['assemblyName', '字符串（给了就直接挂到该装配）'],
+      ['subassemblyName', '字符串'],
+      ['shoulderWidth', '数字（默认 1.0）'],
+      ['driveFall', '数字（默认 -0.03，向外为负）'],
+      ['shoulderFall', '数字（默认 -0.04）'],
+      ['ditch', '对象 {outerWidth, innerWidth, netDepth, bottomThickness?}；省略/null = 无沟'],
+      ['daylight', '对象 {side:"cut"|"fill", ratio, height}；固定坡率坡面（不跟曲面）'],
+      ['side', 'Left|Right|Both（默认 Both）'],
+      ['insertX', '数字'],
+      ['insertY', '数字'],
+    ],
+    note: '典型横断面→一个 SAC 部件（标准子部件挂不成链，**不要**用 createSubassembly 逐个拼）。建前自证环闭合+面积，不过就拒；返回 section.shapeAreas（area/expected/deviation）与 section.totalHalfWidth。左右不对称就调两次：先 side:"Right" 带沟，再 side:"Left" 不带沟。daylight 是固定坡率（割/填），要跟曲面的动态放坡只能 buildSACSubassembly 写 LinkSlopeToSurface',
+    ex: {
+      assemblyName: 'ASM-TYPICAL', side: 'Both', halfCarriage: 2.5, shoulderWidth: 1.0, driveFall: -0.03, shoulderFall: -0.04,
+      layers: [{ name: 'HRS-WC', thickness: 0.03 }, { name: 'BASE', thickness: 0.2 }],
+      ditch: { outerWidth: 1.4, innerWidth: 0.8, netDepth: 1.0, bottomThickness: 0.3 },
+    },
+  },
 ];
 
 function fmt(rows) {

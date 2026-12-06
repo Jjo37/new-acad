@@ -91,52 +91,48 @@ function Install-HostAutoload([object]$h) {
   # Hank.lsp（注入本宿主的 DLL 路径）
   $dllForward = $hostDll -replace '\\','/'
   $hankContent = @"
-;; Hank.lsp - auto-show Hank palette (DLL auto-loaded via Applications registry)
+;; Hank.lsp - load Hank plugin (DLL also auto-loaded via Applications registry)
 ;; Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm') - ASCII only
 ;; Host: $($h.productName) / $($h.rName) / plugin segment $segName
-;; NETLOAD omitted: double NETLOAD triggers 2nd Initialize, StartServer port conflict kills palette show
+;; 2026-12-06: NO NETLOAD here. HKLM\...\Applications\HankBridge already loads the DLL;
+;; a second NETLOAD of the same assembly runs Initialize twice (two idle handlers) and the
+;; palette ends up opening twice / ignoring the startup preference.
 
 (if (not *hank-plugins-loaded*)
   (progn
     (setq *hank-plugins-loaded* T)
-    ;; NETLOAD with path arg (verified). -APPLOAD does NOT exist in C3D 2025.
-    ;; STARTUP=0 ensures document exists so acad.lsp runs. Palette shows via Initialize.
     (setq *hank-dll-path* "$dllForward")
+    ;; 2026-12-06: NETLOAD kept as a fallback. The registry autoload is the primary path;
+    ;; the plugin ignores a duplicate Initialize, so loading twice is harmless.
     (if (findfile *hank-dll-path*)
-      (progn
-        (vl-catch-all-apply
-          (function (lambda () (command "NETLOAD" *hank-dll-path*))))
-        (vl-catch-all-apply
-          (function (lambda () (command "_.HANK_SHOW"))))
-        (princ "\n[HANK] plugin loaded, palette shown")
-        ;; 2026-11-24: F1 contextual help (Design and Make Marketplace requirement).
-        ;; setfunhelp is the standard AutoCAD mechanism: command line -> F1 opens the manual.
-        ;; root = three levels up from <root>/plugin/AcBridge-v24/Civil3DMcpPlugin.dll
-        (vl-catch-all-apply
-          (function (lambda ()
-            (if (and (boundp '*hank-dll-path*) *hank-dll-path*)
-              (progn
-                (setq *hank-root*
-                  (vl-filename-directory
-                    (vl-filename-directory
-                      (vl-filename-directory *hank-dll-path*))))
-                (setq *hank-help* (strcat *hank-root* "/help.html"))
-                (if (findfile *hank-help*)
-                  (progn
-                    (setfunhelp "HANK_SHOW" *hank-help*)
-                    (setfunhelp "C3DMCPSTART" *hank-help*)
-                    (setfunhelp "C3DMCPSTOP" *hank-help*)
-                    (setfunhelp "C3DMCPSTATUS" *hank-help*)
-                    (princ "\n[HANK] F1 help registered")
-                  )
-                  (princ "\n[HANK] help.html not found (F1 help skipped)")
-                )
-              )
+      (vl-catch-all-apply (function (lambda () (command "NETLOAD" *hank-dll-path*))))
+    )
+    (princ "\n[HANK] plugin autoloaded by AutoCAD (panel follows ui.showOnStartup; type HANK_SHOW to open)")
+    ;; F1 help: walk up from the DLL until help.html is found (net10 sits one level deeper).
+    (vl-catch-all-apply
+      (function (lambda ()
+        (if (and (boundp (quote *hank-dll-path*)) *hank-dll-path*)
+          (progn
+            (setq *hank-root* (vl-filename-directory *hank-dll-path*))
+            (setq *hank-tries* 0)
+            (while (and (< *hank-tries* 4) (not (findfile (strcat *hank-root* "/help.html"))))
+              (setq *hank-root* (vl-filename-directory *hank-root*))
+              (setq *hank-tries* (1+ *hank-tries*))
             )
-          ))
+            (setq *hank-help* (strcat *hank-root* "/help.html"))
+            (if (findfile *hank-help*)
+              (progn
+                (setfunhelp "HANK_SHOW" *hank-help*)
+                (setfunhelp "C3DMCPSTART" *hank-help*)
+                (setfunhelp "C3DMCPSTOP" *hank-help*)
+                (setfunhelp "C3DMCPSTATUS" *hank-help*)
+                (princ "\n[HANK] F1 help registered")
+              )
+              (princ "\n[HANK] help.html not found (F1 help skipped)")
+            )
+          )
         )
-      )
-      (princ (strcat "\n[HANK] DLL not found: " *hank-dll-path*))
+      ))
     )
   )
 )

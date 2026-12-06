@@ -33,6 +33,7 @@ const cases = [
   ['地形点按点组导出', 'builtin:cogo-points'],
   ['廊道要素线提取', 'builtin:corridor-feature-lines'],
   ['用地形点建曲面', 'builtin:surface-build'],
+  ['标准子部件挂接成链', 'builtin:sac-typical-section'],
 ];
 
 for (const [query, expectId] of cases) {

@@ -256,6 +256,21 @@ function loadConfig() {
 const cfg = loadConfig();
 const port = cfg.relayPort || 19876;
 
+// 2026-12-06: relay keeps cfg in memory. The palette writes ui.showOnStartup /
+// ui.palette / knowledgeSources straight to config.json. Without re-reading those
+// out-of-process edits before every relay write, any /locale or /llm/config save
+// silently restores the stale values (the "show at startup" checkbox re-checks itself).
+function mergeConfigForWrite(target) {
+  try {
+    const disk = loadConfig();
+    if (disk && typeof disk === 'object') {
+      if (disk.ui !== undefined) target.ui = disk.ui;
+      if (disk.knowledgeSources !== undefined) target.knowledgeSources = disk.knowledgeSources;
+    }
+  } catch (_) { /* keep the in-memory value if the file is unreadable */ }
+  return target;
+}
+
 // 2026-11-05: 落一份「运行态端口」快照。config.json 改了端口但 relay 没重启时，
 // 面板 / 向导只看得见 config，谁也发现不了实际还在旧端口上跑（今天 19877/19876 断线的根因）。
 const RUNTIME_FILE = path.join(__dirname, '.relay-runtime.json');
@@ -314,7 +329,7 @@ function updateLlmConfig(newLlm) {
   // 写盘（保留其他配置）
   try {
     const p = path.join(__dirname, '..', 'config.json');
-    fs.writeFileSync(p, JSON.stringify(cfg, null, 2), 'utf8');
+    fs.writeFileSync(p, JSON.stringify(mergeConfigForWrite(cfg), null, 2), 'utf8');
   } catch(e) { log('CFG', 'config.json 写入失败: ' + e.message); }
   log('CFG', 'LLM 配置已更新: ' + (cfg.llm.provider || '?') + '/' + (cfg.llm.model || '?'));
 }
@@ -985,7 +1000,7 @@ const server = http.createServer((req, res) => {
         const loc = String(j.locale || 'auto').trim();
         if (!['auto', 'zh-CN', 'en-US'].includes(loc)) { res.end(JSON.stringify({ ok: false, error: 'locale must be auto|zh-CN|en-US' })); return; }
         cfg.locale = loc;
-        try { fs.writeFileSync(path.join(__dirname, '..', 'config.json'), JSON.stringify(cfg, null, 2), 'utf8'); } catch (e) { log('CFG', 'config.json 写入失败: ' + e.message); }
+        try { fs.writeFileSync(path.join(__dirname, '..', 'config.json'), JSON.stringify(mergeConfigForWrite(cfg), null, 2), 'utf8'); } catch (e) { log('CFG', 'config.json 写入失败: ' + e.message); }
         log('CFG', '界面语言已切换: ' + loc);
         res.end(JSON.stringify({ ok: true, locale: loc }));
       } catch (e) { res.end(JSON.stringify({ ok: false, error: e.message })); }
@@ -1047,7 +1062,7 @@ const server = http.createServer((req, res) => {
         // 2026-10-15: 清除/重置 AI 配置（用户换服务商 / 不想再用时）
         if (j.clear === true) {
           cfg.llm = { provider: '', baseUrl: '', apiKey: '', model: '', maxTurns: 20, timeoutMs: 120000, thinking: 'auto' };
-          try { fs.writeFileSync(path.join(__dirname, '..', 'config.json'), JSON.stringify(cfg, null, 2), 'utf8'); } catch (e) { log('CFG', 'config.json 写入失败: ' + e.message); }
+          try { fs.writeFileSync(path.join(__dirname, '..', 'config.json'), JSON.stringify(mergeConfigForWrite(cfg), null, 2), 'utf8'); } catch (e) { log('CFG', 'config.json 写入失败: ' + e.message); }
           log('CFG', 'LLM 配置已清除');
           res.end(JSON.stringify({ ok: true, cleared: true }));
           return;
@@ -1077,7 +1092,7 @@ const server = http.createServer((req, res) => {
         fs.mkdirSync(path.join(dir, 'agent-work'), { recursive: true });
         currentProject = safe;
         cfg.project = safe;
-        try { fs.writeFileSync(path.join(__dirname, '..', 'config.json'), JSON.stringify(cfg, null, 2), 'utf8'); } catch (_) { log('CFG', '写入 config.json 失败(项目切换可能未生效)'); }
+        try { fs.writeFileSync(path.join(__dirname, '..', 'config.json'), JSON.stringify(mergeConfigForWrite(cfg), null, 2), 'utf8'); } catch (_) { log('CFG', '写入 config.json 失败(项目切换可能未生效)'); }
         try {
           const f = selCacheFile();
           selectionCache = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null;
@@ -1118,7 +1133,7 @@ const server = http.createServer((req, res) => {
         if (currentProject && sanitizeProjectName(name) === sanitizeProjectName(currentProject)) {
           currentProject = '';
           cfg.project = '';
-          try { fs.writeFileSync(path.join(__dirname, '..', 'config.json'), JSON.stringify(cfg, null, 2), 'utf8'); } catch (_) { log('CFG', '写入 config.json 失败(项目清空可能未生效)'); }
+          try { fs.writeFileSync(path.join(__dirname, '..', 'config.json'), JSON.stringify(mergeConfigForWrite(cfg), null, 2), 'utf8'); } catch (_) { log('CFG', '写入 config.json 失败(项目清空可能未生效)'); }
           try { selectionCache = fs.existsSync(SEL_CACHE_FILE) ? JSON.parse(fs.readFileSync(SEL_CACHE_FILE, 'utf8')) : null; } catch (_) { selectionCache = null; }
         }
         log('PROJ', '项目已清理: ' + name);
@@ -1153,7 +1168,7 @@ const server = http.createServer((req, res) => {
         // 写盘
         try {
           const cf = path.join(__dirname, '..', 'config.json');
-          fs.writeFileSync(cf, JSON.stringify(cfg, null, 2), 'utf8');
+          fs.writeFileSync(cf, JSON.stringify(mergeConfigForWrite(cfg), null, 2), 'utf8');
         } catch(e) { log('CFG', 'config.json 写入失败: ' + e.message); }
         log('PROJ', '项目已切换: ' + (currentProject || '(全局)'));
         res.end(JSON.stringify({ ok: true, project: currentProject }));

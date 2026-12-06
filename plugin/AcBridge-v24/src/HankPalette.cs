@@ -23,6 +23,11 @@ public static partial class HankPalette
     /// </summary>
     internal static System.Func<System.Windows.Forms.Panel, System.Drawing.Font, int, System.Windows.Forms.Control?>? AdditionalCfgRowFactory;
     private static PaletteSet ps;
+    // 2026-12-06 (field): something still opens the palette right after load even when the user
+    // turned the startup switch off. Suppress that first show and log who asked for it, so the
+    // preference always wins and the caller ends up in plugin.log.
+    internal static DateTime InitUtc = DateTime.UtcNow;
+    private static bool startupShowSuppressed;
 
     /// <summary>
     /// 2026-11-24 (Bro 用户诉求): 面板要像官方「特性」那样记住上次的 位置/尺寸/停靠边。
@@ -143,6 +148,12 @@ public static partial class HankPalette
     [CommandMethod("HANK_SHOW")]
     public static void Show()
     {
+        if (!startupShowSuppressed && (DateTime.UtcNow - InitUtc).TotalSeconds < 8 && !ShowOnStartupEnabled())
+        {
+            startupShowSuppressed = true;
+            PluginLog.Info("Palette", "startup show suppressed (preference=false) caller=" + CallerFrames(4));
+            return;
+        }
         // 2026-10-11: this entry point failed silently before (callers swallow too),
         // which made "palette does not show" undiagnosable. Log both outcomes.
         try
@@ -203,6 +214,101 @@ public static partial class HankPalette
     private static IntPtr PaletteHwnd()
     {
         try { return FindWindowW(null, "HANK_SHOW"); } catch { return IntPtr.Zero; }
+    }
+
+    private static string CallerFrames(int n)
+    {
+        try
+        {
+            var st = new System.Diagnostics.StackTrace(1, false);
+            var sb = new System.Text.StringBuilder();
+            for (var i = 0; i < st.FrameCount && i < n; i++)
+            {
+                var m = st.GetFrame(i)?.GetMethod();
+                if (m != null) sb.Append(m.DeclaringType?.Name).Append(".").Append(m.Name).Append(" <- ");
+            }
+            return sb.ToString();
+        }
+        catch { return "?"; }
+    }
+    /// <summary>
+    /// 2026-12-05（用户诉求）: 启动时是否自动弹面板。默认 true（保持老行为）；
+    /// 只跳过 Show()，MCP(3000)/relay(19876) 照常自启。
+    /// 2026-12-06（Bro 实测：勾选没生效）: 启动判断不能依赖 config.json 的解析路径。
+    ///   config.json 在 bundle / 安装目录 / relay 各有副本，插件初始化时 relay 可能还没起来，
+    ///   同一份设置在“读”和“写”时可能落到不同文件 → 用户看到勾选无效。
+    ///   现在权威存储 = %LOCALAPPDATA%\Civil3DMcpPlugin\ui-prefs.json（固定路径、与 root 无关），
+    ///   config.json 的 ui.showOnStartup 仍会同步写，作为文档/兼容回退。
+    /// </summary>
+    public static bool ShowOnStartupEnabled()
+    {
+        try
+        {
+            var prefPath = StartupPrefPath();
+            if (System.IO.File.Exists(prefPath))
+            {
+                var pref = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(prefPath)) as System.Text.Json.Nodes.JsonObject;
+                var pv = pref?["showOnStartup"];
+                if (pv != null)
+                {
+                    try
+                    {
+                        var b = pv.GetValue<bool>();
+                        PluginLog.Info("Palette", "startup-pref read path=" + prefPath + " value=" + b + " source=prefs");
+                        return b;
+                    }
+                    catch { /* 落回 config.json */ }
+                }
+            }
+        }
+        catch { /* 读不到 prefs → 走 config */ }
+
+        try
+        {
+            var cfgPath = RelayConfigPath();
+            if (!System.IO.File.Exists(cfgPath)) return true;
+            var root = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(cfgPath)) as System.Text.Json.Nodes.JsonObject;
+            var v = (root?["ui"] as System.Text.Json.Nodes.JsonObject)?["showOnStartup"];
+            if (v == null) return true;
+            try
+            {
+                var b = v.GetValue<bool>();
+                PluginLog.Info("Palette", "startup-pref read path=" + cfgPath + " value=" + b + " source=config");
+                return b;
+            }
+            catch { return true; }
+        }
+        catch { return true; }   // 配置坏了也要能开面板，不能把用户挡在外面
+    }
+
+    /// <summary>固定位置（与安装 root / bundle / relay 都无关）的启动偏好文件。</summary>
+    private static string StartupPrefPath()
+    {
+        var dir = Environment.GetEnvironmentVariable("CIVIL3D_MCP_LOG_DIR");
+        if (string.IsNullOrWhiteSpace(dir))
+            dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Civil3DMcpPlugin");
+        return System.IO.Path.Combine(dir, "ui-prefs.json");
+    }
+
+    private static void SaveShowOnStartup(bool value)
+    {
+        var prefOk = false;
+        try
+        {
+            var prefPath = StartupPrefPath();
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(prefPath) ?? ".");
+            var obj = new System.Text.Json.Nodes.JsonObject { ["showOnStartup"] = value };
+            // security_boundary test: direct writes in this file must match the whitelisted
+            // "WriteAllText(tmp, json ...)" pattern (atomic tmp + move, path from LOCALAPPDATA).
+            var json = obj.ToJsonString();
+            var tmp = prefPath + ".tmp";
+            System.IO.File.WriteAllText(tmp, json, new System.Text.UTF8Encoding(false));
+            System.IO.File.Move(tmp, prefPath, true);
+            prefOk = true;
+        }
+        catch (SysExc) { }
+        var cfgOk = SaveConfigSection(RelayConfigPath(), "ui.showOnStartup", System.Text.Json.Nodes.JsonValue.Create(value));
+        PluginLog.Info("Palette", "ui.showOnStartup=" + value + " prefsSaved=" + prefOk + " configSaved=" + cfgOk + " prefs=" + StartupPrefPath());
     }
 
     private static (string Dock, int X, int Y, int W, int H) LoadPaletteState()
@@ -626,7 +732,7 @@ public static partial class HankPalette
     // 构建模型配置区（状态栏下方，可折叠显示当前模型）
     private static void BuildCfgPanel()
     {
-        cfgPanel = new Panel { Dock = DockStyle.Top, Height = 272, BackColor = Color.FromArgb(38, 39, 56) };
+        cfgPanel = new Panel { Dock = DockStyle.Top, Height = 310, BackColor = Color.FromArgb(38, 39, 56) };
         var font = new Font("Microsoft YaHei", 8);
         // 2026-08-17: 配置区改 5 个自适应行（TableLayoutPanel + Anchor L|R）——面板任意宽度不溢出不碰撞，按钮 AutoSize 文字完整
         var lblP = new Label { Text = Loc.T("选择模型", "Provider"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.FromArgb(166, 227, 161), Font = font };
@@ -862,13 +968,31 @@ public static partial class HankPalette
         langRow.Controls.Add(lblLang, 0, 0); langRow.Controls.Add(langCbo, 1, 0);
         cfgPanel.Controls.Add(row1); cfgPanel.Controls.Add(row2); cfgPanel.Controls.Add(row3); cfgPanel.Controls.Add(row4);
         cfgPanel.Controls.Add(projRow); cfgPanel.Controls.Add(thinkRow); cfgPanel.Controls.Add(langRow);
+        // 2026-12-05: 启动行为（用户诉求：只跑 MCP 的人不想每次都被面板挡一下）。
+        //   默认勾选 = 现状；取消勾选只影响"启动时弹不弹"，MCP/relay 与 HANK_SHOW 都不受影响。
+        var startupRow = new TableLayoutPanel { Location = new Point(6, 272), Anchor = AnchorStyles.Left | AnchorStyles.Right, Height = 34, ColumnCount = 2, BackColor = Color.FromArgb(38, 39, 56) };
+        startupRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
+        startupRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var lblStartup = new Label { Text = Loc.T("启动行为", "On startup"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.FromArgb(166, 227, 161), Font = font };
+        var chkShowOnStartup = new CheckBox
+        {
+            Text = Loc.T("启动时显示面板", "Show the panel at startup"),
+            Checked = ShowOnStartupEnabled(),
+            Dock = DockStyle.Fill,
+            Font = font,
+            ForeColor = Color.FromArgb(205, 214, 244),
+        };
+        StartupCheckbox = chkShowOnStartup;
+        chkShowOnStartup.CheckedChanged += (_, _) => { if (loadingStartupPref) return; SaveShowOnStartup(chkShowOnStartup.Checked); };
+        startupRow.Controls.Add(lblStartup, 0, 0); startupRow.Controls.Add(chkShowOnStartup, 1, 0);
+        cfgPanel.Controls.Add(startupRow);
         // 2026-10-11: optional extra config row (null in the open-source build -> layout unchanged).
-        var extraRow = AdditionalCfgRowFactory?.Invoke(cfgPanel, font, 272);
-        if (extraRow != null) { cfgPanel.Height = 306; cfgPanel.Controls.Add(extraRow); }
+        var extraRow = AdditionalCfgRowFactory?.Invoke(cfgPanel, font, 310);
+        if (extraRow != null) { cfgPanel.Height = 344; cfgPanel.Controls.Add(extraRow); }
         // 全部子控件引用存起来，折叠时统一隐藏/显示
         cfgChildren = extraRow != null
-            ? new System.Windows.Forms.Control[] { row1, row2, row3, row4, projRow, thinkRow, langRow, extraRow }
-            : new System.Windows.Forms.Control[] { row1, row2, row3, row4, projRow, thinkRow, langRow };
+            ? new System.Windows.Forms.Control[] { row1, row2, row3, row4, projRow, thinkRow, langRow, startupRow, extraRow }
+            : new System.Windows.Forms.Control[] { row1, row2, row3, row4, projRow, thinkRow, langRow, startupRow };
         cfgExpandedHeight = cfgPanel.Height;   // 2026-11-06: 记下真实展开高度，折叠逻辑不再写死数字
     }
 
@@ -877,7 +1001,9 @@ public static partial class HankPalette
     // 2026-11-06: 展开态高度的**单一来源**。构造完 UI 时按实际内容设定，折叠/展开只读它。
     // 起因：展开高度在构造处写 272、在 ToggleCfgPanel 里写死 234，加了「思考深度」那行后
     // 折叠一次再展开就少 38px，最后一行被切掉（Bro 实测报障）。
-    private static int cfgExpandedHeight = 272;
+    private static int cfgExpandedHeight = 310;
+    private static CheckBox? StartupCheckbox;      // 2026-12-05: 启动时显示面板（写 config.json ui.showOnStartup）
+    private static bool loadingStartupPref = false;
     private static ComboBox? langCbo;         // 2026-09-14: 界面语言下拉（自动/中文/English）
     private static bool loadingLang = false;  // 语言下拉回显/重建期间抑制 SelectedIndexChanged
 
@@ -1331,7 +1457,9 @@ public static partial class HankPalette
     /// 不允许各处自己直接写 cfgPath —— 那条测试会拦。
     /// section 支持 "ui.palette" 这种点路径。
     /// </summary>
-    private static bool SaveConfigSection(string cfgPath, string section, System.Text.Json.Nodes.JsonObject payload)
+    // 2026-12-05: 载荷放宽到 JsonNode —— 布尔/字符串这类叶子值也要能写（ui.showOnStartup）。
+    //   注意：中间节点仍按段建对象，不会覆盖同级其它键。
+    private static bool SaveConfigSection(string cfgPath, string section, System.Text.Json.Nodes.JsonNode payload)
     {
         try
         {

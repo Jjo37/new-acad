@@ -9,8 +9,18 @@ namespace Civil3DMcpPlugin;
 
 public sealed class PluginEntry : IExtensionApplication
 {
+  private static int _initialized;
+
   public void Initialize()
   {
+    // 2026-12-06: AutoCAD can load the same assembly twice (registry autoload + a LISP NETLOAD).
+    // A second Initialize used to add a second App.Idle handler -> the palette could open on its
+    // own even when ui.showOnStartup=false. Make initialization idempotent.
+    if (System.Threading.Interlocked.Exchange(ref _initialized, 1) == 1)
+    {
+      PluginLog.Info("PluginEntry", "duplicate Initialize ignored (assembly already initialized)");
+      return;
+    }
     try
     {
       PluginRuntime.StartServer();
@@ -181,7 +191,17 @@ public sealed class PluginEntry : IExtensionApplication
   private static void OnIdleShowPalette(object? sender, EventArgs e)
   {
     App.Idle -= OnIdleShowPalette;
-    try { HankPalette.Show(); } catch (System.Exception ex) { PluginLog.Error("Palette", "auto-show on idle failed", ex); }
+    // 2026-12-05（用户诉求）: 「启动时显示 Hank 面板」可关。MCP(3000)/relay(19876) 在这之前
+    //   已经各自启好，关掉面板不影响它们；HANK_SHOW 仍可手动打开。
+    if (HankPalette.ShowOnStartupEnabled())
+    {
+      try { HankPalette.Show(); } catch (System.Exception ex) { PluginLog.Error("Palette", "auto-show on idle failed", ex); }
+    }
+    else
+    {
+      PluginLog.Info("Palette", "auto-show skipped (config ui.showOnStartup=false)");
+      WriteMessage("Hank panel hidden at startup (ui.showOnStartup=false). MCP bridge is still running; run HANK_SHOW to open the panel.");
+    }
     // 2026-10-27: warm the method catalog once, independent of whether the user opens the tool page
     try { HankPalette.PreloadCatalog(); } catch { /* the page retries on open */ }
   }

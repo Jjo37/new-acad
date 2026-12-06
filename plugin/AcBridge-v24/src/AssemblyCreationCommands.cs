@@ -377,6 +377,322 @@ public static class AssemblyCreationCommands
   }
 
   // -------------------------------------------------------------------------
+  // createTypicalSection（2026-12-01）：典型横断面 → 一个 SAC 部件
+  // -------------------------------------------------------------------------
+  // 为什么做成方法：标准子部件挂不成链 —— SubassemblyHookTo 在 AeccDbMgd 里只有 getter，
+  //   Assembly.AddSubassembly(ObjectId, Point) 要的 Point 只能来自 Subassembly.Points，而它对
+  //   .NET 生成器部件运行时恒空。正路是把整套断面做成一个 SAC 部件，装配里左右各一个。
+  // 换算本身是纯算术，交给 AI 每次现推必然出错 → 参数进、点线面出，面积当场自证。
+  // 拓扑来源：knowledge/sac-templates/UDitch-param.xaml（22 点 / 30 链接 / 5 造型，2026-11-16 真机验过）。
+  public static async Task<object?> CreateTypicalSectionAsync(JsonObject? parameters)
+  {
+    var subassemblyName = PluginRuntime.GetOptionalString(parameters, "subassemblyName") ?? "TYPICAL-SECTION";
+    var assemblyName = PluginRuntime.GetOptionalString(parameters, "assemblyName");
+    var side = PluginRuntime.GetOptionalString(parameters, "side") ?? "Both";
+    var insertX = PluginRuntime.GetOptionalDouble(parameters, "insertX") ?? 0;
+    var insertY = PluginRuntime.GetOptionalDouble(parameters, "insertY") ?? 0;
+
+    var halfCarriage = PluginRuntime.GetRequiredDouble(parameters, "halfCarriage");
+    if (!(halfCarriage > 0))
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        "halfCarriage must be > 0 (metres, centreline to ETW).");
+    var shoulderWidth = PluginRuntime.GetOptionalDouble(parameters, "shoulderWidth") ?? 1.0;
+    if (shoulderWidth < 0)
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "shoulderWidth must be >= 0.");
+    var driveFall = PluginRuntime.GetOptionalDouble(parameters, "driveFall") ?? -0.03;
+    var shoulderFall = PluginRuntime.GetOptionalDouble(parameters, "shoulderFall") ?? -0.04;
+
+    var layersNode = PluginRuntime.GetParameter(parameters, "layers") as JsonArray;
+    if (layersNode == null || layersNode.Count == 0)
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        "layers is required: [{name?, thickness}] top-to-bottom, 1..4 entries. Example: [{\"name\":\"HRS-WC\",\"thickness\":0.03}]");
+    if (layersNode.Count > 4)
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"layers has {layersNode.Count} entries; this topology supports at most 4 (it is derived from the verified SAC template).");
+
+    var layerNames = new List<string>();
+    var layerThickness = new List<double>();
+    for (var i = 0; i < layersNode.Count; i++)
+    {
+      if (layersNode[i] is not JsonObject layerObj)
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"layers[{i}] must be an object {{name?, thickness}}.");
+      var thickness = PluginRuntime.GetRequiredDoubleFromNode(layerObj["thickness"], $"layers[{i}].thickness");
+      if (!(thickness > 0))
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"layers[{i}].thickness must be > 0.");
+      layerThickness.Add(thickness);
+      layerNames.Add(PluginRuntime.GetOptionalString(layerObj, "name") ?? ("PAVE-L" + (i + 1)));
+    }
+
+    // 边沟：省略 / null = 无沟断面（断面止于路肩外缘）
+    var ditchObj = PluginRuntime.GetParameter(parameters, "ditch") as JsonObject;
+    double ditchW = 0, ditchInnerW = 0, ditchBottomT = 0, ditchNetH = 0;
+    if (ditchObj != null)
+    {
+      ditchW = PluginRuntime.GetRequiredDouble(ditchObj, "outerWidth");
+      ditchInnerW = PluginRuntime.GetRequiredDouble(ditchObj, "innerWidth");
+      ditchNetH = PluginRuntime.GetRequiredDouble(ditchObj, "netDepth");
+      ditchBottomT = PluginRuntime.GetOptionalDouble(ditchObj, "bottomThickness") ?? 0.3;
+      if (!(ditchW > 0) || !(ditchInnerW > 0) || !(ditchNetH > 0))
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          "ditch.outerWidth / ditch.innerWidth / ditch.netDepth must be > 0.");
+      if (!(ditchW > ditchInnerW))
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"ditch.outerWidth ({ditchW}) must exceed ditch.innerWidth ({ditchInnerW}).");
+      if (ditchBottomT < 0)
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "ditch.bottomThickness must be >= 0.");
+    }
+
+    // 挖/填边坡（daylight，2026-12-01）：从断面最外侧顶缘再放一段固定坡率坡面
+    //   注意：这是**固定几何**，不跟随曲面（动态放坡要 SAC 的 LinkSlopeToSurface，只能走 buildSACSubassembly 手写 XAML）
+    var daylightObj = PluginRuntime.GetParameter(parameters, "daylight") as JsonObject;
+    double daylightRatio = 0, daylightHeight = 0;
+    var daylightSide = "cut";
+    if (daylightObj != null)
+    {
+      daylightRatio = PluginRuntime.GetRequiredDouble(daylightObj, "ratio");
+      daylightHeight = PluginRuntime.GetRequiredDouble(daylightObj, "height");
+      daylightSide = (PluginRuntime.GetOptionalString(daylightObj, "side") ?? "cut").ToLowerInvariant();
+      if (!(daylightRatio > 0))
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "daylight.ratio must be > 0 (horizontal per 1 vertical).");
+      if (!(daylightHeight > 0))
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "daylight.height must be > 0 (vertical depth of the slope).");
+      if (daylightSide != "cut" && daylightSide != "fill")
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "daylight.side must be 'cut' or 'fill'.");
+    }
+
+    var yTop = halfCarriage * driveFall + shoulderWidth * shoulderFall;   // 路肩外缘（= 沟顶）相对中心线高差
+    var ptOff = new List<double>();
+    var ptEl = new List<double>();
+    var ptCode = new List<string>();
+    var linkA = new List<int>();
+    var linkB = new List<int>();
+    var linkCode = new List<string>();
+    var shapeRings = new List<List<int>>();
+    var shapeCodes = new List<string>();
+    var expectedAreas = new List<double>();
+
+    int AddPoint(double offset, double elevation, string code)
+    {
+      ptOff.Add(Math.Round(offset, 6));
+      ptEl.Add(Math.Round(elevation, 6));
+      ptCode.Add(code);
+      return ptOff.Count - 1;
+    }
+    int AddLink(int a, int b, string code)
+    {
+      linkA.Add(a); linkB.Add(b); linkCode.Add(code);
+      return linkA.Count - 1;
+    }
+
+    // ---- 顶面：中心线 → ETW → 路肩外缘 ----
+    var iCL = AddPoint(0, 0, "CL");
+    var iETW = AddPoint(halfCarriage, halfCarriage * driveFall, "ETW");
+    var iOuterTop = AddPoint(halfCarriage + shoulderWidth, yTop, "DitchTop");
+    AddLink(iCL, iETW, "Surface");
+    var surfaceOutLink = AddLink(iETW, iOuterTop, "Surface");
+
+    // ---- 逐层路面结构（平行层，横坡沿用顶面）----
+    var prevInner = iCL;
+    var prevETW = iETW;
+    var prevOuter = iOuterTop;
+    var prevBotIn = 0;
+    var prevBotOut = surfaceOutLink;
+    double layerDepth = 0;
+    for (var li = 0; li < layerThickness.Count; li++)
+    {
+      layerDepth += layerThickness[li];
+      var tag = "L" + (li + 1) + "Bot";
+      var iInner = AddPoint(0, -layerDepth, tag);
+      var iETWb = AddPoint(halfCarriage, halfCarriage * driveFall - layerDepth, tag);
+      var iOuterb = AddPoint(halfCarriage + shoulderWidth, yTop - layerDepth, tag);
+      var lCL = AddLink(prevInner, iInner, "CL");
+      AddLink(prevETW, iETWb, "Edge");
+      var lOut = AddLink(prevOuter, iOuterb, "Edge");
+      var lBotIn = AddLink(iInner, iETWb, tag);
+      var lBotOut = AddLink(iETWb, iOuterb, tag);
+
+      // 造型闭环：上一层底 2 条 → 外侧竖边 → 本层层底(倒序) → 内侧竖边(倒序)
+      shapeRings.Add(new List<int> { prevBotIn, prevBotOut, lOut, lBotOut, lBotIn, lCL });
+      shapeCodes.Add(layerNames[li]);
+      expectedAreas.Add((halfCarriage + shoulderWidth) * layerThickness[li]);
+
+      prevInner = iInner; prevETW = iETWb; prevOuter = iOuterb;
+      prevBotIn = lBotIn; prevBotOut = lBotOut;
+    }
+
+    // ---- U 形边沟 ----
+    var iFarTop = iOuterTop;
+    if (ditchObj != null)
+    {
+      var yBot = yTop - ditchNetH - ditchBottomT;
+      var tw = (ditchW - ditchInnerW) / 2;
+      var xOutIn = halfCarriage + shoulderWidth;
+      var xOutOut = xOutIn + ditchW;
+      var xInOut = xOutOut - tw;
+      var xInIn = xInOut - ditchInnerW;
+
+      var pOutBotIn = AddPoint(xOutIn, yBot, "DitchOutBot");
+      var pOutBotOut = AddPoint(xOutOut, yBot, "DitchOutBot");
+      var pOutTopOut = AddPoint(xOutOut, yTop, "DitchTop");
+      var pInTopOut = AddPoint(xInOut, yTop, "DitchTop");
+      var pInBotOut = AddPoint(xInOut, yTop - ditchNetH, "DitchInBot");
+      var pInBotIn = AddPoint(xInIn, yTop - ditchNetH, "DitchInBot");
+      var pInTopIn = AddPoint(xInIn, yTop, "DitchTop");
+
+      var ring = new List<int>
+      {
+        AddLink(iOuterTop, pOutBotIn, "DitchOut"),
+        AddLink(pOutBotIn, pOutBotOut, "DitchOut"),
+        AddLink(pOutBotOut, pOutTopOut, "DitchOut"),
+        AddLink(pOutTopOut, pInTopOut, "DitchTop"),
+        AddLink(pInTopOut, pInBotOut, "DitchIn"),
+        AddLink(pInBotOut, pInBotIn, "DitchIn"),
+        AddLink(pInBotIn, pInTopIn, "DitchIn"),
+        AddLink(pInTopIn, iOuterTop, "DitchTop"),
+      };
+      shapeRings.Add(ring);
+      shapeCodes.Add("UDITCH");
+      expectedAreas.Add(ditchW * (ditchNetH + ditchBottomT) - ditchInnerW * ditchNetH);
+      iFarTop = pOutTopOut;
+    }
+
+    // ---- 挖/填边坡（固定坡率）----
+    double daylightHorizontal = 0, daylightSlopeLength = 0;
+    if (daylightObj != null)
+    {
+      var dy = daylightSide == "cut" ? daylightHeight : -daylightHeight;   // 挖方抬升、填方下降
+      daylightHorizontal = daylightRatio * daylightHeight;
+      daylightSlopeLength = Math.Sqrt(daylightHorizontal * daylightHorizontal + daylightHeight * daylightHeight);
+      var iSlopeEnd = AddPoint(ptOff[iFarTop] + daylightHorizontal, ptEl[iFarTop] + dy, "Daylight");
+      AddLink(iFarTop, iSlopeEnd, "Daylight");
+      // 不建造型：边坡是面不是材料层，硬造一个造型会让材料表多出一项假量
+    }
+
+    // ---- 自证 ①：造型环必须闭环（点序错 → 造型会被静默丢弃）----
+    double Shoelace(List<int> ring)
+    {
+      var pts = new List<(double X, double Y)>();
+      var cursor = linkA[ring[0]];
+      pts.Add((ptOff[cursor], ptEl[cursor]));
+      cursor = linkB[ring[0]];
+      pts.Add((ptOff[cursor], ptEl[cursor]));
+      for (var k = 1; k < ring.Count; k++)
+      {
+        var a = linkA[ring[k]];
+        var b = linkB[ring[k]];
+        cursor = a == cursor ? b : a;
+        pts.Add((ptOff[cursor], ptEl[cursor]));
+      }
+      double sum = 0;
+      for (var i = 0; i < pts.Count - 1; i++)
+        sum += pts[i].X * pts[i + 1].Y - pts[i + 1].X * pts[i].Y;
+      return Math.Abs(sum) / 2.0;
+    }
+
+    var shapeAreas = new List<Dictionary<string, object?>>();
+    var failed = new List<string>();
+    for (var si = 0; si < shapeRings.Count; si++)
+    {
+      var ring = shapeRings[si];
+      var startPoint = linkA[ring[0]];
+      var cursor = linkB[ring[0]];
+      var closed = true;
+      for (var k = 1; k < ring.Count; k++)
+      {
+        var a = linkA[ring[k]];
+        var b = linkB[ring[k]];
+        if (a == cursor) cursor = b;
+        else if (b == cursor) cursor = a;
+        else { closed = false; failed.Add($"{shapeCodes[si]}: link #{ring[k]} does not connect at point {cursor}"); break; }
+      }
+      if (closed && cursor != startPoint) { closed = false; failed.Add($"{shapeCodes[si]}: ring not closed"); }
+
+      var area = Math.Round(Shoelace(ring), 6);
+      var expected = Math.Round(expectedAreas[si], 6);
+      if (Math.Abs(area - expected) > 1e-6)
+        failed.Add($"{shapeCodes[si]}: area {area} != expected {expected}");
+      shapeAreas.Add(new Dictionary<string, object?>
+      {
+        ["code"] = shapeCodes[si],
+        ["area"] = area,
+        ["expected"] = expected,
+        ["deviation"] = Math.Round(area - expected, 9),
+        ["closed"] = closed,
+      });
+    }
+    if (failed.Count > 0)
+      throw new JsonRpcDispatchException("CIVIL3D.INTERNAL_ERROR",
+        "typical-section self-check failed (nothing was created): " + string.Join("; ", failed));
+
+    // ---- 交给 createCustomSubassembly 同一条编译/导入链路 ----
+    var pointsArray = new JsonArray();
+    for (var i = 0; i < ptOff.Count; i++)
+      pointsArray.Add(new JsonObject { ["offset"] = ptOff[i], ["elevation"] = ptEl[i], ["code"] = ptCode[i] });
+    var linksArray = new JsonArray();
+    for (var i = 0; i < linkA.Count; i++)
+      linksArray.Add(new JsonObject { ["pointIndices"] = new JsonArray { linkA[i], linkB[i] }, ["code"] = linkCode[i] });
+    var shapesArray = new JsonArray();
+    for (var i = 0; i < shapeRings.Count; i++)
+    {
+      var idxArr = new JsonArray();
+      foreach (var li2 in shapeRings[i]) idxArr.Add(li2);
+      shapesArray.Add(new JsonObject { ["linkIndices"] = idxArr, ["code"] = shapeCodes[i] });
+    }
+
+    var payload = new JsonObject
+    {
+      ["subassemblyName"] = subassemblyName,
+      ["side"] = side,
+      ["insertX"] = insertX,
+      ["insertY"] = insertY,
+      ["points"] = pointsArray,
+      ["links"] = linksArray,
+      ["shapes"] = shapesArray,
+    };
+    if (!string.IsNullOrWhiteSpace(assemblyName)) payload["assemblyName"] = assemblyName;
+
+    var created = await CreateCustomSubassemblyAsync(payload);
+    if (created is Dictionary<string, object?> result)
+    {
+      var layerList = new List<Dictionary<string, object?>>();
+      for (var i = 0; i < layerThickness.Count; i++)
+        layerList.Add(new Dictionary<string, object?> { ["name"] = layerNames[i], ["thickness"] = layerThickness[i] });
+
+      result["section"] = new Dictionary<string, object?>
+      {
+        ["halfCarriage"] = halfCarriage,
+        ["shoulderWidth"] = shoulderWidth,
+        ["driveFall"] = driveFall,
+        ["shoulderFall"] = shoulderFall,
+        ["layers"] = layerList,
+        ["layerDepth"] = Math.Round(layerDepth, 6),
+        ["halfWidth"] = Math.Round(halfCarriage + shoulderWidth + ditchW, 6),
+        ["totalHalfWidth"] = Math.Round(halfCarriage + shoulderWidth + ditchW + daylightHorizontal, 6),
+        ["daylight"] = daylightObj == null ? null : new Dictionary<string, object?>
+        {
+          ["side"] = daylightSide,
+          ["ratio"] = daylightRatio,
+          ["height"] = daylightHeight,
+          ["horizontal"] = Math.Round(daylightHorizontal, 6),
+          ["slopeLength"] = Math.Round(daylightSlopeLength, 6),
+          ["dynamic"] = false,
+          ["note"] = "fixed geometry: it does NOT follow a surface. For a surface-targeted daylight use buildSACSubassembly with LinkSlopeToSurface.",
+        },
+        ["ditch"] = ditchObj == null ? null : new Dictionary<string, object?>
+        {
+          ["outerWidth"] = ditchW,
+          ["innerWidth"] = ditchInnerW,
+          ["netDepth"] = ditchNetH,
+          ["bottomThickness"] = ditchBottomT,
+        },
+        ["shapeAreas"] = shapeAreas,
+      };
+      result["selfCheck"] = "shape areas == width x thickness (ditch: outer*(net+bottom) - inner*net), tolerance 1e-6; all rings verified closed before compiling";
+    }
+    return created;
+  }
+
+  // -------------------------------------------------------------------------
   // PointsToSacXaml: 把 points/links/shapes 数组翻译成 SAC 工作流 XAML。
   // 语法要点（2026-09-09 实测校正）:
   //  - CreatePoint: Positioning="DeltaXAndDeltaY", 每点相对前一点增量（首点相对原点）
@@ -1687,6 +2003,12 @@ public static class AssemblyCreationCommands
           ["side"] = Civil3DCompatibility.GetPropertyValue(sub, "Side")?.ToString()?.ToLowerInvariant() ?? "none",
           ["pointCount"] = circles.Count,
           ["linkCount"] = linkCount,
+          // 2026-12-01: linkCount 对 SAC 部件是**探出来的线数**（图层不可识别时回退算全部线），
+          //   不是 XAML 里的逻辑链接数（实测 30 条逻辑链接 → 报 62）。把来源写出来，别让人误判“链接少了”。
+          ["linkCountSource"] = linkLines.Count > 0
+            ? "C-ROAD-LINK layers"
+            : "probe lines (layers not recognised - this is NOT the logical link count)",
+          ["probeLineCount"] = allLines.Count,
           ["shapeLineCount"] = shapeLines.Count,
           ["otherLineCount"] = otherLines.Count,
           ["shapeCount"] = hatches.Count,
@@ -1706,7 +2028,7 @@ public static class AssemblyCreationCommands
         ["assembly"] = assemblyName,
         ["subassemblyCount"] = results.Count,
         ["subassemblies"] = results,
-        ["note"] = "pointCount = geometry points (circle markers); linkCount = links (C-ROAD-LINK); shapeLineCount = shape boundary lines (C-ROAD-SHAP, overlapping links so not counted in linkCount); shapeCount = layers (hatch); width/height = relative point span; hatchAreas = area per layer (width × layer depth can be used to verify)",
+        ["note"] = "pointCount = geometry points (circle markers); linkCount = links from C-ROAD-LINK layers, and when the layers are not recognised it falls back to ALL probed lines (see linkCountSource / probeLineCount - for SAC parts that number is higher than the logical link count); shapeLineCount = shape boundary lines (C-ROAD-SHAP, overlapping links so not counted in linkCount); shapeCount = layers (hatch); width/height = relative point span; hatchAreas = area per layer (width x layer depth can be used to verify)",
       };
     });
   }

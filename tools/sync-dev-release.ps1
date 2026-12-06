@@ -66,10 +66,12 @@ $files = @(
   'knowledge/image-to-cad.md','knowledge/method-description-spec.md','knowledge/sac-xaml-guide.md',
   'knowledge/image-to-cad.en.md','knowledge/sac-xaml-guide.en.md',   # 2026-10-13 i18n A
   # 发布工具
-  'tools/build-bundle.ps1','tools/publish-public.ps1','tools/publish-release.ps1',
+  'tools/build-bundle.ps1','tools/publish-public.ps1','tools/publish-release.ps1','tools/pre-install.ps1',
   'tools/find-civil3d.ps1','tools/locale.ps1','tools/clean-runtime.ps1',
   'tools/port-check.ps1','tools/port-check.bat','tools/port-config.ps1','tools/port-config.bat',
   'tools/sync-dev-release.ps1',
+  # 2026-12-06: installer module + user entry must ship with the package (were missing from this list)
+  'tools/host-wiring.ps1','tools/manage-hosts.ps1',
   'tools/scan-release-leaks.js',
   'tools/live-regression.js',   # 真机回归套件
   'tools/check-doc-coverage.js',
@@ -93,6 +95,8 @@ $files = @(
   ,'tools/set-release-body.js'
 ,'tools/restart-relay.ps1'   # 2026-11-05: port-config 保存后自动重启 relay
   ,'docs/audit/supported-hosts.json'
+  ,'tools/verify-typical-section.js'
+  ,'tools/verify-corridor-regions-qty.js'
 )
 
 # ---- 2) 目录清单（递归，带排除）----

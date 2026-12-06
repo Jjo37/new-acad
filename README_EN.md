@@ -7,7 +7,7 @@
 [中文](README.md) | **English**
 
 This is not "yet another pile of CAD tools for an AI". It is **an agent that understands Civil 3D engineering practice, living inside CAD**.
-The built-in agent exposes **exactly 2 tools** to the model (call the plugin, call MCP) — **none of the 440 CAD methods are handed to the model directly**. A layer of engineering judgement decides **which channel** a task should take.
+The built-in agent exposes **exactly 2 tools** to the model (call the plugin, call MCP) — **none of the 448 CAD methods are handed to the model directly**. A layer of engineering judgement decides **which channel** a task should take.
 
 | Layer | What it is | Why it matters |
 |---|---|---|
@@ -57,6 +57,7 @@ new-acad is made of three parts:
 | **Verifiable action log** (v1.7) | Every request is logged as structured JSONL (`readTrace` / `traceStats`, with result digest and duration); `tools/replay.js` replays and diffs (read-only drift = fail, mutating = expected, errors compared by code); `assertChecks` asserts entities, counts, length/area/radius/vertex count and "surface built". Failures now surface the **real exception**, not just "unexpected error" |
 | **Large-drawing context** (v1.7) | `summarizeDrawing` produces a budget-capped picture (layers + spatial grid + global counts; a 15k-entity drawing summarises to ~3 KB); oversized results are auto-trimmed **without breaking their shape** (arrays truncated to a prefix plus a `_summarized` note) — ask for everything with `fullResult:true` |
 | **Earthwork toolkit** (v1.7) | Corridor earthwork `computeCorridorEarthwork` (grid + station banding, **0.1%** off Civil 3D's surface-volume method in testing); **grading optimisation** `optimizeGrading` (max slope + platform levels + retaining walls/steps via `walls` + optional cut/fill balance → generates a design surface and builds it as a TIN); site mass haul `computeSiteMassHaul` (surfaces → per-station cut/fill → balanced sections, nearest pairing, free/overhaul haul, waste/borrow) |
+| **Startup behaviour** (v1.19.0) | MCP-only users can clear **"Show the panel at startup"**: the choice persists across restarts; the MCP bridge and background service still start, only the panel stays hidden — open it any time with `HANK_SHOW` |
 | **Palette behaviour** (v1.18.1) | The palette remembers its **position / size / dock side** (next CAD session it comes back where you left it — even if you never close the palette and just quit CAD); press **F1** while the palette has focus to open the bundled manual (F1 in the drawing area still belongs to AutoCAD) |
 
 ---

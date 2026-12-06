@@ -113,6 +113,32 @@ const BUILTIN = [
     ],
     notes: '等高线距离参数顺序写错会抛 "maximumDistance should greater than weedingDistance"。',
   },
+  {
+    id: 'builtin:sac-typical-section',
+    title: '典型横断面 → 一个 SAC 部件 → 装配 → 廊道',
+    intent: '典型断面 横断面 装配 子部件 子装配 挂接 拼接 路肩 车道 边沟 路面结构层 部件编辑器 sac subassembly assembly section',
+    steps: [
+      { method: 'listTexts', why: '先从断面图/材料表量参数：车道半宽、路肩宽、各层厚度、沟型尺寸（不要凭经验填）' },
+      { method: 'createAssembly', why: '先建装配；重名会回 CONFLICT，不会静默改名' },
+      { method: 'createTypicalSection', why: '参数进（halfCarriage/shoulderWidth/横坡/layers/ditch/side:"Both"），点线面在 C# 里算并编译成 SAC 部件挂装配；返回 section.shapeAreas（面积与期望逐项 + deviation）' },
+      { method: 'verifyAssemblyGeometry', why: '出图后自查点数/造型面积/半宽（面积对不上 = 点序或层厚错）' },
+      { method: 'createCorridor', why: '建廊道；长路线必须分段（region），别一条铺到底' },
+      { method: 'getCorridorFeatureLines', why: '按码取要素线（一次 2–3 个码），量算以它为几何真相' },
+    ],
+    notes: '标准子部件在本版本挂不成链（SubassemblyHookTo 只读；Assembly.AddSubassembly 要的 Point 来自恒空的 Subassembly.Points）—— 不要用 createSubassembly 逐个拼断面；整套断面用 createTypicalSection 做成一个 SAC 部件（side:"Both" 直接出左右）。左右不对称就调两次（先 side:"Right" 带沟，再 side:"Left" 不带沟），真机验过：右 w=4.9/5 造型、左 w=3.5/4 造型。需要自定义拓扑（放坡/挡墙/异形沟）时再用 createCustomSubassembly 手给点线面。廊道曲面只作可视化，量算走断面法。',
+  },
+  {
+    id: 'builtin:corridor-segmented-qty',
+    title: '分段建廊道 + 断面法算量',
+    intent: '分段 区间 桩号 廊道 区域 region 算量 工程量 体积 土方 材料量 出表 csv corridor quantity takeoff',
+    steps: [
+      { method: 'listCorridors', why: '拿廊道名与现有 region' },
+      { method: 'createTypicalSection', why: '每种断面组合建一套装配（左右不对称就调两次）' },
+      { method: 'addCorridorRegions', why: '按分段表一次建完（replaceOverlapping:true 先删默认全长 region）；单条失败不中断，整批只 Rebuild 一次' },
+      { method: 'qtySectionByRange', why: '逐 region 算体积 = 装配实测造型面积 × region 实测长度，outputPath 出 CSV；曲面不参与' },
+    ],
+    notes: 'createCorridor 总会留一个默认全长 region，不替换就会报重叠。长度取 region.StartStation/EndStation（实测），面积取扫描到的 hatch 面积（与 verifyAssemblyGeometry 同源）—— 两个数都不靠桩号表或曲面推算。',
+  },
 ];
 
 // ---------- 分词 / 打分 ----------

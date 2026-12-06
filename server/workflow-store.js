@@ -56,6 +56,20 @@ const READONLY = /^(get|list|measure|calculate|analyze|profile(Get|Check)|qc(Che
 
 // 2026-10-21: 结果指纹 —— 捕获时算一次，回放时再算一次，比"结果是否漂移"。
 // 大结果只取头尾 + 长度（确定性、便宜），用于漂移检测足够；不用于内容校验。
+// 2026-12-05: 验证证据 —— 结果里回传了"能对答案"的字段才算真验过（纯函数，进测试）。
+//   为什么不用方法名前缀：名字带 check 也可能只是查一下；名字不带 check 也可能把
+//   expected/deviation/verdict 全给了（量算类方法就是这样）。
+const EVIDENCE_KEY = /^(expected|expectedValue|deviation|deviationPct|verdict|assertions|passedChecks|failedChecks|checksPassed|checksFailed)$/i;
+function hasEvidenceFields(node, depth) {
+  if (!node || typeof node !== 'object' || (depth || 0) > 2) return false;
+  if (Array.isArray(node)) return node.slice(0, 5).some((n) => hasEvidenceFields(n, (depth || 0) + 1));
+  for (const [k, v] of Object.entries(node)) {
+    if (EVIDENCE_KEY.test(k)) return true;
+    if (v && typeof v === 'object' && hasEvidenceFields(v, (depth || 0) + 1)) return true;
+  }
+  return false;
+}
+
 function fingerprint(v) {
   let s;
   try { s = typeof v === 'string' ? v : JSON.stringify(v); } catch (e) { return ''; }
@@ -150,6 +164,9 @@ function toSteps(calls) {
       errMsg: c.ok === false ? String(c.errMsg || '').slice(0, 300) : '',
       fp: c.fp || '',            // 结果指纹（回放时对比）
       handlesOut: Array.isArray(c.handlesOut) ? c.handlesOut.slice(0, 8) : [],   // P2.3: 本步产出的句柄
+      // 2026-12-05: 验证证据标记（relay 侧按结果字段判定，见 llm-agent.hasEvidenceFields）。
+      //   只认"结果回传了可对答案的字段"，不靠方法名猜。
+      evidence: !!c.evidenceOut,
       role: roleOf(c.method),
     });
   }
@@ -174,25 +191,74 @@ function compactParams(params) {
   return out;
 }
 
-function scoreRecord(allSteps) {
+// 2026-12-05（Bro 拍板）: 评分拆成两个数，一个数字只回答一个问题。
+//   结果   = outcome.ok（judgement.js 判定，本函数不重复判）
+//   可复用性 = 这条记录换张图/换组参数还能不能重放 —— 与"这次做得好不好"无关。
+//
+// 旧实现（0.35/0.25/0.2/0.2 加权）有三个问题，都是真机数据算出来的：
+//   ① 失败步只进 blockers 文案、一分不扣 → 失败任务真机拿到过 0.95（比成功任务还高）；
+//   ② "无 handle 依赖"才给分 → 连续作业（拿 handle 接着改）被系统性打低分；
+//   ③ verify 只认方法名前缀 → 名字不带 verify 但回传了 expected/deviation 的验证拿不到分。
+//
+// 新规则（权重按"重放有没有用"排，不按"跑得多不多"排）：
+//   · 任务没成 → 0（失败的配方回放必然重演失败）
+//   · 验证证据（verify 角色跑通，或结果里带 expected/deviation/verdict）: 0.4
+//   · 有动作步骤（纯只读检查最多 0.7）: 0.3
+//   · 句柄可重放（无外部句柄，或全部由本任务前面步骤产出）: 0.3
+function handleParamsOf(step) {
+  const p = step && step.params;
+  if (!p || typeof p !== 'object') return [];
+  const out = [];
+  for (const k of ['handle', 'handles']) {
+    if (!(k in p)) continue;
+    const v = p[k];
+    if (Array.isArray(v)) out.push(...v);
+    else out.push(v);
+  }
+  return out.map((x) => String(x)).filter((x) => x && x !== 'undefined' && x !== 'null');
+}
+
+function scoreRecord(allSteps, verdict) {
   const steps = (allSteps || []).filter((s) => s.channel !== 'local');   // 本地工具不参与复用评分
   const acts = steps.filter((s) => s.role === 'act');
-  const verify = steps.filter((s) => s.role === 'verify');
-  const failed = steps.filter((s) => s.ok === false);
   const blockers = [];
-  if (!acts.length) blockers.push('no action step');
-  if (!verify.length) blockers.push('no verification step');
-  if (failed.length) blockers.push(failed.length + ' failed step(s)');
+  const succeeded = !!(verdict && verdict.ok);
 
-  const handleDep = steps.filter((s) => s.params && (s.params.handle || s.params.handles)).length;
-  if (handleDep) blockers.push(handleDep + ' step(s) depend on handles');
+  if (!succeeded) {
+    blockers.push('task did not succeed');
+    return {
+      score: 0,
+      blockers,
+      parts: { succeeded: false, verified: false, acted: acts.length > 0, remappable: false },
+    };
+  }
+
+  // 验证证据：verify 角色且这一步本身没失败（名字不足以证明真的验了，所以还接受结果里的自证字段）
+  const verified = steps.some((s) => s.ok !== false && (s.role === 'verify' || s.evidence));
+  const acted = acts.length > 0;
+
+  // 句柄可重放：引用的每个 handle 都必须由本记录前面的步骤产出（回放才有得重映射）
+  const produced = new Set();
+  let remappable = true;
+  let externalHandles = 0;
+  for (const s of steps) {
+    for (const h of handleParamsOf(s)) {
+      if (!produced.has(h)) { remappable = false; externalHandles++; }
+    }
+    for (const h of (s.handlesOut || [])) produced.add(String(h));
+  }
 
   let score = 0;
-  score += acts.length && verify.length ? 0.35 : 0.1;
-  score += handleDep === 0 ? 0.25 : Math.max(0, 0.25 - 0.05 * handleDep);
-  score += acts.length ? 0.2 : 0;
-  score += verify.length ? 0.2 : 0;
-  return { score: Math.round(Math.min(1, score) * 100) / 100, blockers };
+  if (verified) score += 0.4; else blockers.push('no verification step');
+  if (acted) score += 0.3; else blockers.push('no action step');
+  if (remappable) score += 0.3;
+  else blockers.push(externalHandles + ' step(s) depend on handles this task did not produce');
+
+  return {
+    score: Math.round(Math.min(1, score) * 100) / 100,
+    blockers,
+    parts: { succeeded: true, verified, acted, remappable },
+  };
 }
 
 function record({ ask, calls, turns, cancelled, project, context }) {
@@ -217,7 +283,7 @@ function record({ ask, calls, turns, cancelled, project, context }) {
   const mod = moduleIdOf(replayable);
   const assertions = assertionsFromSteps(replayable);
   const totalMs = steps.reduce((a, s) => a + (s.ms || 0), 0);
-  const { score, blockers } = scoreRecord(steps);
+  const reusability = scoreRecord(steps, verdict);
 
   const rec = {
     schema: 'workflow/1',
@@ -254,7 +320,9 @@ function record({ ask, calls, turns, cancelled, project, context }) {
     moduleLabel: (mod && mod.label) || '',
     assertions,
     slots: extractSlots(replayable),
-    reusability: { score, blockers },
+    // 2026-12-05: 原样落盘（score/blockers/parts）——parts 让"为什么是这个分"可复查，
+    //   不用反推公式；面板/导出只展示 score。
+    reusability,
   };
 
   // 2026-10-28 (S7): 月份目录同样从 UTC 算（原来用本地月份，跨月/跨时区会与 createdAt 不一致）
@@ -379,7 +447,7 @@ function toMarkdown(r) {
   L.push('- 项目：' + (r.project || '（全局）'));
   L.push('- 图纸：' + (r.context.document || '（未记录）'));
   L.push('- 结果：' + (r.outcome.ok ? '成功' : '未成功') + ' · ' + r.outcome.calls + ' 步 · ' + Math.round(r.outcome.ms / 1000) + 's' + (r.outcome.failed ? ' · 失败 ' + r.outcome.failed : ''));
-  L.push('- 复用评分：' + r.reusability.score + (r.reusability.blockers.length ? '（' + r.reusability.blockers.join('；') + '）' : ''));
+  L.push('- 可复用性：' + r.reusability.score + (r.reusability.blockers.length ? '（' + r.reusability.blockers.join('；') + '）' : ''));
   L.push('');
   L.push('## 步骤');
   L.push('');
@@ -431,4 +499,4 @@ function exportOne(project, taskId, opts) {
   return { ok: true, written, format };
 }
 
-module.exports = { record, list, get, exportOne, prune, purge, toMarkdown, roleOf, compactParams, sanitizeProject, scopeDir, fingerprint, READONLY, isLocalTool, collectHandles };
+module.exports = { record, list, get, exportOne, prune, purge, toMarkdown, roleOf, compactParams, sanitizeProject, scopeDir, fingerprint, hasEvidenceFields, READONLY, isLocalTool, collectHandles };

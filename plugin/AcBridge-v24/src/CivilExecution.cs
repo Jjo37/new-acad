@@ -97,6 +97,35 @@ public static class CivilExecution
     });
   }
 
+  /// <summary>
+  /// 2026-12-05: run a short action on the AutoCAD idle loop (UI thread, outside
+  /// the command context). Needed by runLisp: SendStringToExecute inside
+  /// ExecuteInCommandContextAsync was accepted and silently never executed.
+  /// </summary>
+  public static async Task<T> ExecuteOnIdleAsync<T>(Func<T> action)
+  {
+    return await ExecuteSerializedAsync(async () =>
+    {
+      var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+      EventHandler? idleHandler = null;
+      idleHandler = (_, _) =>
+      {
+        App.Idle -= idleHandler;
+        try { tcs.TrySetResult(action()); }
+        catch (System.Exception ex) { tcs.TrySetException(ex); }
+      };
+      App.Idle += idleHandler;
+      var timeoutTask = Task.Delay(-1, new CancellationTokenSource(TimeSpan.FromSeconds(20)).Token);
+      var done = await Task.WhenAny(tcs.Task, timeoutTask);
+      if (done != tcs.Task)
+      {
+        App.Idle -= idleHandler;
+        throw new JsonRpcDispatchException("CIVIL3D.OPERATION_TIMEOUT", "No App.Idle within 20s.");
+      }
+      return await tcs.Task;
+    });
+  }
+
   // ---------------------------------------------------------------------------------------
   // 2026-10-27 v1.11.0-fix: dual host support (Civil 3D + plain AutoCAD).
   // Plain AutoCAD has no AeccDbMgd, so any method whose signature mentions CivilDocument
@@ -124,6 +153,13 @@ public static class CivilExecution
   public static Task<T> WriteAsync<T>(Func<Document, Database, Transaction, T> action)
     => ExecuteCoreAsync(action, true);
 
+  /// <summary>
+  /// 2026-12-04: 保存这类"一步就要几十秒"的写操作专用（52 MB 图 SaveAs 实测 ~40s）。
+  /// 普通 WriteAsync 的 25s 上限会先抛超时，可文件其实已经写下去了 —— 又是"超时 ≠ 没做"。
+  /// </summary>
+  public static Task<T> WriteLongAsync<T>(Func<Document, Database, Transaction, T> action)
+    => ExecuteCoreAsync(action, true, timeoutOverrideSeconds: 300);
+
   public static Task<T> ReadAsync<T>(Func<Document, CivilDocument, Database, Transaction, T> action)
   {
     return ExecuteAsync(action, false);
@@ -140,7 +176,9 @@ public static class CivilExecution
     PluginRuntime.QueueHostOperation();
     var gateAcquired = false;
     var opStarted = false;
-    const int OPERATION_TIMEOUT_SECONDS = 25;
+    // 2026-12-04: 25s 不够开大图 —— 52 MB / 含 31 段廊道的 dwg 实测 openDrawing 要 56s，
+    //   文件其实已经打开了，调用方却收到 OPERATION_TIMEOUT（面板据此判失败）。文档级操作按 300s 给。
+    const int OPERATION_TIMEOUT_SECONDS = 300;
 
     try
     {
@@ -197,6 +235,8 @@ public static class CivilExecution
   {
     "createCorridor",
     "addCorridorRegion",
+    "addCorridorRegions",
+    "computeCorridorMaterials",
     "deleteCorridorRegion",
     "rebuildCorridor",
     "addCorridorSurface",
@@ -265,9 +305,11 @@ public static class CivilExecution
     {
       var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
       EventHandler idleHandler = null!;
+      var actionStarted = false;   // 2026-12-04: idle 一触发就代表 action 已在 UI 线程真开跑——这之后绝不能再判成没做（带引号会被 i18n 棘轮当成中文字面量）
       idleHandler = (_, _) =>
       {
         App.Idle -= idleHandler;
+        actionStarted = true;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
@@ -294,13 +336,26 @@ public static class CivilExecution
         }
       };
       App.Idle += idleHandler;
-      // 2026-10-15: 内层等 Idle 与 job 超时对齐（再生类写操作是 job=300s；原来只给 20s，重操作期间会误判超时）
-      var idleWaitSeconds = PluginRuntime.GetCurrentRequestIsJob() ? 300 : 20;
+      // 2026-12-04: 等 Idle 也给再生类写操作长通道。
+      //   旧代码只认 isJob：addCorridorRegions 是普通请求 → 20s 就抛 OPERATION_TIMEOUT，
+      //   可它的 Rebuild 在 UI 线程上又跑了 3 分钟才结束 —— 30 段全建好，调用方却收到"失败"。
+      //   （IsRegeneratingOperation 表 2026-09-28 就有了，一直没接到这个判断上。）
+      var operationName = PluginRuntime.GetCurrentRequestOperation();
+      var isLongOperation = PluginRuntime.GetCurrentRequestIsJob() || IsRegeneratingOperation(operationName);
+      var idleWaitSeconds = isLongOperation ? 300 : 20;
       var timeoutTask = Task.Delay(-1, new CancellationTokenSource(TimeSpan.FromSeconds(idleWaitSeconds)).Token);
       var done = await Task.WhenAny(tcs.Task, timeoutTask);
       if (done != tcs.Task)
       {
         App.Idle -= idleHandler;
+        // 2026-12-04: 超时 ≠ 取消。action 一旦开始，它会在 UI 线程继续做完并落库；
+        //   这时报"失败"会让调用方重试（重复建 region → CONFLICT）或直接判"无进展"放弃。
+        if (actionStarted)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.OPERATION_STILL_RUNNING",
+            $"'{operationName}' already started on the CAD UI thread and is still running after {idleWaitSeconds}s. "
+            + "Do NOT retry (a retry duplicates the work). Verify the result first (listCorridors/getCorridor), or poll the job if this method returns one.");
+        }
         throw new JsonRpcDispatchException("CIVIL3D.OPERATION_TIMEOUT", "ViaIdle timeout: CAD not idle (no App.Idle within " + idleWaitSeconds + "s).");
       }
       return await tcs.Task;
@@ -323,8 +378,11 @@ public static class CivilExecution
     var gateAcquired = false;
     var opStarted = false;
     // 2026-08-19 方案3: job 上下文用长超时（重操作不误杀），普通请求保持 25s
+    // 2026-12-04: 再生类写操作（Rebuild 在 UI 线程同步跑）本来就要几分钟，按 job 一样给长通道，
+    //   否则外层先超时，内层"已开始"的诚实语义永远走不到。
     var isJob = PluginRuntime.GetCurrentRequestIsJob();
-    var timeoutSeconds = timeoutOverrideSeconds ?? (isJob ? 300 : 25);
+    var isRegeneratingWrite = IsRegeneratingOperation(PluginRuntime.GetCurrentRequestOperation());
+    var timeoutSeconds = timeoutOverrideSeconds ?? ((isJob || isRegeneratingWrite) ? 300 : 25);
     const int OPERATION_TIMEOUT_SECONDS_JOB = 300;
 
     try

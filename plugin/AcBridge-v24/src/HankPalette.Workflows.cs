@@ -47,7 +47,8 @@ public static partial class HankPalette
         toolsGrid.Columns.Add(NewCol(Loc.T("任务", "Task"), 44));
         toolsGrid.Columns.Add(NewCol(Loc.T("步数", "Steps"), 9));
         toolsGrid.Columns.Add(NewCol(Loc.T("\u5b57\u7b26", "Chars"), 11));
-        toolsGrid.Columns.Add(NewCol(Loc.T("评分", "Score"), 9));
+        // 2026-12-05: 「评分」改「可复用性」—— 它只回答"能不能重放"，不代表这次做得好不好
+        toolsGrid.Columns.Add(NewCol(Loc.T("可复用性", "Reusable"), 12));
         toolsGrid.Columns.Add(NewCol(Loc.T("结果", "Result"), 12));
         toolsGrid.Columns.Add(NewCol(Loc.T("编号", "ID"), 18));
     }

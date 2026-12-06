@@ -8,7 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { fingerprint, collectHandles } = require('./workflow-store');   // 2026-10-21 P2: 结果指纹，回放时对比；2026-10-22 P2.3: 产出句柄（重映射用）
+const { fingerprint, collectHandles, hasEvidenceFields } = require('./workflow-store');   // 2026-10-21 P2: 结果指纹，回放时对比；2026-10-22 P2.3: 产出句柄（重映射用）
 const { FailTracker } = require('./block-policy');   // 2026-11-14: 失败封锁策略（参数错不封锁；同参同错/同码多次才封）
 const projectMemory = require('./project-memory');
 const recipeIndex = require('./recipe-index');   // 2026-11-18 v1.18: findRecipes（内置配方 + 本项目录制记录）   // 2026-11-14 v1.17: 项目级记忆（L0 铁规注入 / L1 事实 / L2 坑表召回）
@@ -1451,7 +1451,10 @@ async function handleMessage(cfg, history, text, snapshot, onProgress, signal, p
           emitToolEvent(onProgress, { phase: 'start', id: tc.id, method, via: 'tcp', paramsKeys: Object.keys(params || {}).slice(0, 8) });
           if (onProgress) { try { onProgress({ text: describeCall({ method }) }); } catch (e) { logFn('[PROG] onProgress failed: ' + e.message); } }
           try {
-            let pluginResp = await cadCall(method, params, 30000, signal);
+            // 2026-12-04: 大图 open/save 实测 40~60s（52 MB / 31 段廊道），30s 上限会把"做成了"报成失败
+            const LONG_METHODS = new Set(['openDrawing', 'newDrawing', 'saveDrawing', 'createSurfaceFromDem', 'publishSheetPdf', 'exportToDwg']);
+            const callTimeoutMs = LONG_METHODS.has(method) ? 300000 : 30000;
+            let pluginResp = await cadCall(method, params, callTimeoutMs, signal);
             // 2026-08-19 方案3④: job 自动轮询——插件返回 jobId 且 state=running → relay 代 AI 轮询到完成，AI 无感
             // 2026-08-19 方案3④: JOB_RUNNING（后台任务占用命令上下文）→ 自动等待 8s 重试一次（不烧 AI 轮次）
             if (pluginResp && !pluginResp.error && pluginResp.result && pluginResp.result.jobId) {
@@ -1459,12 +1462,20 @@ async function handleMessage(cfg, history, text, snapshot, onProgress, signal, p
               const jobTimeoutMs = 300000; // 最多等 5 分钟
               const pollStart = Date.now();
               if (onProgress) { try { onProgress({ text: '⏳ 后台任务已排队(jobId=' + String(jid).slice(0, 8) + ')，自动等待完成…' }); } catch (e) { logFn('[PROG] onProgress failed: ' + e.message); } }
+              let pollFailures = 0;
               while (Date.now() - pollStart < jobTimeoutMs) {
                 if (signal && signal.aborted) break;
                 await new Promise(r => setTimeout(r, 5000));
-                const st = await cadCall('getJobStatus', { jobId: jid }, 15000, signal);
+                const st = await cadCall('getJobStatus', { jobId: jid }, 30000, signal);
                 const stRes = st && !st.error && st.result ? st.result : null;
-                if (!stRes) break; // 查询失败，把已有信息交给 AI
+                if (!stRes) {
+                  // 2026-12-04: 单次查不到 ≠ 任务失败。Rebuild 占着 CAD UI 线程时，连 getCivil3DHealth
+                  //   都要等 12.4s（实测），15s 超时会误判；原来直接 break，AI 拿到 "running" 容易当成没做而重发。
+                  pollFailures++;
+                  if (pollFailures >= 3) break;
+                  continue;
+                }
+                pollFailures = 0;
                 if (stRes.state === 'completed') {
                   pluginResp = { jsonrpc: '2.0', id: 1, result: stRes.result ?? { jobId: jid, state: 'completed' } };
                   break;
@@ -1476,6 +1487,9 @@ async function handleMessage(cfg, history, text, snapshot, onProgress, signal, p
                 if (stRes.progressPercent !== undefined) {
                   if (onProgress) { try { onProgress({ text: '⏳ 后台任务 ' + stRes.progressPercent + '%' + (stRes.currentPhase ? '（' + stRes.currentPhase + '）' : '') }); } catch (e) { logFn('[PROG] onProgress failed: ' + e.message); } }
                 }
+              }
+              if (pluginResp && !pluginResp.error && pluginResp.result && pluginResp.result.state === 'running') {
+                pluginResp.result.note = '后台任务仍在运行（已等 ' + Math.round((Date.now() - pollStart) / 1000) + 's）。不要重发同一调用（会重复建对象）：用 listCorridors / getCorridor 回读状态，或稍后再对同一 jobId 查 getJobStatus。';
               }
             } else if (pluginResp && pluginResp.error && pluginResp.error.code === 'CIVIL3D.JOB_RUNNING') {
               await new Promise(r => setTimeout(r, 8000));
@@ -1523,7 +1537,13 @@ async function handleMessage(cfg, history, text, snapshot, onProgress, signal, p
           // 2026-10-21 P2: 把结果写回 calls[]，供 workflow-store 生成可复用记录（不丢结果体，只留长度）
           {
             const c = calls[calls.length - 1];
-            if (c && c.method === method) Object.assign(c, { ok: toolOk, errCode: toolErr, errMsg: toolOk ? '' : String(resultText || '').slice(0, 400), ms: Date.now() - toolT0, bytes: resultText.length, fp: toolOk ? resFp : '', handlesOut: toolOk ? resHandles : [] });
+            if (c && c.method === method) Object.assign(c, {
+              ok: toolOk, errCode: toolErr, errMsg: toolOk ? '' : String(resultText || '').slice(0, 400),
+              ms: Date.now() - toolT0, bytes: resultText.length,
+              fp: toolOk ? resFp : '', handlesOut: toolOk ? resHandles : [],
+              // 2026-12-05: 验证证据（结果自证字段）——评分用它替代"方法名猜"
+              evidenceOut: toolOk && pluginResp && pluginResp.result ? hasEvidenceFields(pluginResp.result, 0) : false,
+            });
           }
         } else {
           resultText = '未知工具: ' + fn.name;

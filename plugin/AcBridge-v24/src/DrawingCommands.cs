@@ -159,7 +159,8 @@ public static class DrawingCommands
   public static Task<object?> SaveDrawingAsync(JsonObject? parameters)
   {
     var overwrite = PluginRuntime.GetAiOverwrite(parameters);
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    // 2026-12-04: 大图 SaveAs 实测 ~40s（52 MB / 含廊道），走 25s 普通通道必然假失败
+    return CivilExecution.WriteLongAsync<object?>((doc, database, transaction) =>
     {
       // 2026-11-16 P1: save must prove the file landed
       //   以前 database.SaveAs 一返回就报 saved=true —— 路径写错、目录不存在、只读介质这些情况
@@ -622,96 +623,28 @@ public static class DrawingCommands
     return Task.FromResult<object?>(BuildCivilObjectTypes());
   }
 
-  public static Task<object?> ListTextsAsync(JsonObject? parameters)
+    public static Task<object?> ListTextsAsync(JsonObject? parameters)
   {
-    // 2026-08-10: 支持 layer 过滤（子串匹配）+ maxCount/offset 分页——解决大数据量结果被 AI 侧截断拿不全（统计标注场景）
-    // 2026-11-12 v1.16.0: 补 position/rotation + pattern 正则 + bbox 区域过滤。实战来由：
-    //   2,405 条纵断面标注拿不到坐标，就没法把「BVC/EVCE/K/Type」按变坡点归类，只能 getEntityInfo
-    //   逐条读 = 15 轮往返。带坐标后按 bbox 一页就能整套拿走。
+    // 2026-12-05: single enumerator shared with uniqueTexts/replaceTexts.
+    // Adds block attributes (title-block fields are AttributeReference objects,
+    // which are not in model space), style name and context. Block-definition
+    // text is opt-in because editing it changes every reference to that block.
     var layerFilter = PluginRuntime.GetOptionalString(parameters, "layer");
+    var options = TextEditCommands.BuildOptions(parameters);
+    if (layerFilter != null) options.LayerFilter = layerFilter;
     var maxCount = PluginRuntime.GetOptionalInt(parameters, "maxCount");
     var offset = PluginRuntime.GetOptionalInt(parameters, "offset") ?? 0;
-    var pattern = PluginRuntime.GetOptionalString(parameters, "pattern");
-    var bbox = ParseBboxFilter(parameters == null ? null : parameters["bbox"]);
-
-    System.Text.RegularExpressions.Regex? regex = null;
-    if (!string.IsNullOrWhiteSpace(pattern))
-    {
-      try
-      {
-        regex = new System.Text.RegularExpressions.Regex(
-          pattern,
-          System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
-          TimeSpan.FromSeconds(2));
-      }
-      catch (ArgumentException ex)
-      {
-        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"pattern is not a valid regular expression: {ex.Message} (nothing was changed).");
-      }
-    }
+    if (offset < 0) offset = 0;
 
     return CivilExecution.ReadAsync<object?>((doc, database, transaction) =>
     {
-      var bt = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
-      var ms = (BlockTableRecord)transaction.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
-      var texts = new List<Dictionary<string, object?>>();
-      // 2026-11-16 P13: 子串匹配下要告诉调用方"实际匹配到了哪些图层"，不然 0 条无法自证
-      var matchedLayers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-      foreach (ObjectId id in ms)
-      {
-        try
-        {
-          var ent = transaction.GetObject(id, OpenMode.ForRead) as Autodesk.AutoCAD.DatabaseServices.Entity;
-          if (ent == null) continue;
-          var rclass = ent.GetRXClass().Name;
-          if (!rclass.Contains("Text") && !rclass.Contains("ATTRIB")) continue;
-          // 2026-11-16 P13: 以前是大小写敏感的 Contains —— layer:"shap" 匹配不到 "C-ROAD-SHAP"，
-          //   和其它所有名字过滤（都是 OrdinalIgnoreCase）不一致，客户会以为这类图层没有文字。
-          if (!string.IsNullOrEmpty(layerFilter) &&
-              ent.Layer.IndexOf(layerFilter, StringComparison.OrdinalIgnoreCase) < 0) continue;
-
-          var info = new Dictionary<string, object?>
-          {
-            ["handle"] = id.Handle.ToString(),
-            ["type"] = rclass,
-            ["layer"] = ent.Layer,
-          };
-          if (ent is Autodesk.AutoCAD.DatabaseServices.DBText txt) { info["text"] = txt.TextString; info["height"] = txt.Height; }
-          else if (ent is Autodesk.AutoCAD.DatabaseServices.MText mtext) { info["text"] = mtext.Text; info["height"] = mtext.TextHeight; }
-
-          var position = TryGetTextPosition(ent);
-          if (position.HasValue)
-          {
-            info["position"] = new Dictionary<string, object?>
-            {
-              ["x"] = position.Value.X,
-              ["y"] = position.Value.Y,
-              ["z"] = position.Value.Z,
-            };
-            info["rotation"] = TryGetTextRotation(ent);
-          }
-
-          // pattern / bbox 在“拿到内容与位置之后”再判：先过滤可少算，但绝不能因为拿不到内容就误放行
-          if (regex != null)
-          {
-            var value = info.TryGetValue("text", out var t) ? t as string : null;
-            if (string.IsNullOrEmpty(value) || !regex.IsMatch(value)) continue;
-          }
-          if (bbox.HasValue && (!position.HasValue || !IsInsideBbox(bbox.Value, position.Value))) continue;
-
-          matchedLayers[ent.Layer] = matchedLayers.TryGetValue(ent.Layer, out var mc) ? mc + 1 : 1;
-          texts.Add(info);
-        }
-        catch {
-          /* best-effort: an unreadable text entity is skipped in the listing */
-        }
-      }
-      var total = texts.Count;
-      IEnumerable<Dictionary<string, object?>> page = texts;
+      var list = TextTargets.Collect(database, transaction, options, out var matchedLayers, out var scanned);
+      var total = list.Count;
+      IEnumerable<TextTarget> page = list;
       if (offset > 0) page = page.Skip(offset);
       if (maxCount.HasValue) page = page.Take(maxCount.Value);
-      var arr = page.ToList();
-      // 2026-11-17 P24: 自己按字节预算裁（只留前 N 条，翻页顺序不变），不交给 ResultSummarizer 切半
+      var arr = page.Select(t => t.ToDictionary()).ToList();
+
       var bulkBudget = BulkResponse.ResolveBudget(parameters);
       var (keptCount, byteLimited) = BulkResponse.Trim(arr, bulkBudget);
       var matchedLayerList = matchedLayers
@@ -719,6 +652,7 @@ public static class DrawingCommands
         .Take(20)
         .Select(kv => new Dictionary<string, object?> { ["layer"] = kv.Key, ["count"] = kv.Value })
         .ToList();
+
       return new
       {
         count = total,
@@ -729,16 +663,20 @@ public static class DrawingCommands
         byteLimited,
         responseByteBudget = bulkBudget,
         truncated = offset + arr.Count < total,
-        filtered = regex != null || bbox.HasValue || !string.IsNullOrEmpty(layerFilter),
-        layerFilter,
+        filtered = options.Pattern != null || options.Bbox.HasValue || !string.IsNullOrEmpty(options.LayerFilter),
+        layerFilter = options.LayerFilter,
+        includeBlockAttributes = options.IncludeBlockAttributes,
+        includeBlockDefinitions = options.IncludeBlockDefinitions,
+        scannedEntities = scanned,
         matchedLayers = matchedLayerList,
-        hint = (total == 0 && !string.IsNullOrEmpty(layerFilter))
-          ? $"No text entity on a layer whose name contains '{layerFilter}' (matching is case-insensitive substring). matchedLayers is empty - try leaving layer empty, or check the layer name."
+        hint = (total == 0 && !string.IsNullOrEmpty(options.LayerFilter))
+          ? $"No text entity on a layer whose name contains '{options.LayerFilter}' (matching is case-insensitive substring). matchedLayers is empty - try leaving layer empty, or check the layer name."
           : (string?)null,
-        texts = arr
+        texts = arr,
       };
     });
   }
+
 
   private static Point3d? TryGetTextPosition(Autodesk.AutoCAD.DatabaseServices.Entity ent)
   {
@@ -768,7 +706,7 @@ public static class DrawingCommands
   private static bool IsInsideBbox((double X1, double Y1, double X2, double Y2) box, Point3d p)
     => p.X >= box.X1 && p.X <= box.X2 && p.Y >= box.Y1 && p.Y <= box.Y2;
 
-  private static (double X1, double Y1, double X2, double Y2)? ParseBboxFilter(JsonNode? node)
+  internal static (double X1, double Y1, double X2, double Y2)? ParseBboxFilter(JsonNode? node)
   {
     if (node is not JsonObject obj) return null;
     double? Read(string a, string b)

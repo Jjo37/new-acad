@@ -153,6 +153,7 @@
         <li><a href="#ch2-6" data-sub="ch2-6"><span class="zh">2.6 界面语言</span><span class="en">2.6 Interface language</span></a></li>
         <li><a href="#ch2-7" data-sub="ch2-7"><span class="zh">2.7 清除配置 / 换 Key</span><span class="en">2.7 Clearing the settings / changing the key</span></a></li>
         <li><a href="#ch2-8" data-sub="ch2-8"><span class="zh">2.8 AI 长期记忆</span><span class="en">2.8 AI long-term memory</span></a></li>
+        <li><a href="#ch2-9" data-sub="ch2-9"><span class="zh">2.9 启动时不弹面板（只用 MCP）</span><span class="en">2.9 Hide the panel at startup (MCP only)</span></a></li>
       </ol>
     </li>
     <li class="has-sub"><button type="button" class="twisty" data-for="sub-ch3" aria-expanded="true" title="折叠/展开">▾</button><a href="#ch3" class="chap"><span class="zh">3 安装后的文件结构</span><span class="en">3 Files on disk</span></a>
@@ -298,7 +299,7 @@
 
     <h3 id="ch1-2-zh">1.2 安装（4 步）</h3>
     <ol class="steps">
-      <li><b>下载</b>安装包 <code>new-acad-setup-v1.18.3.exe</code>。</li>
+      <li><b>下载</b>安装包 <code>new-acad-setup-v1.19.0.exe</code>。</li>
       <li><b>双击运行</b>，允许管理员权限。安装向导支持中文 / English。</li>
       <li><b>走完向导</b>。装完会调用 <code>install.ps1</code>：检测 AutoCAD / Civil 3D 版本、注册插件自启、引导你填 AI 配置。</li>
       <li><b>完成</b>。勾选"打开使用手册"会打开本文件；随后启动 AutoCAD 或 Civil 3D。</li>
@@ -321,7 +322,7 @@
     </div>
 
     <h3 id="ch1-3-zh">1.3 静默安装（企业 / 批量部署）</h3>
-    <p><code>new-acad-setup-v1.18.3.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART</code></p>
+    <p><code>new-acad-setup-v1.19.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART</code></p>
     <div class="callout warn">
       <span class="t">静默安装会跳过配置向导</span>
       向导被跳过（<code>skipifsilent</code>），所以<b>不会</b>自动检测 CAD、不会写配置。装完需要人工打开面板填 Key，或直接预置 <code>config.json</code>（字段见 <a href="#ch3">第 3 章</a>）。
@@ -382,7 +383,7 @@
 
     <h3 id="ch1-2-en">1.2 Install (4 steps)</h3>
     <ol class="steps">
-      <li><b>Download</b> <code>new-acad-setup-v1.18.3.exe</code>.</li>
+      <li><b>Download</b> <code>new-acad-setup-v1.19.0.exe</code>.</li>
       <li><b>Run it</b> and allow administrator rights. The wizard speaks Chinese and English.</li>
       <li><b>Finish the wizard.</b> It runs <code>install.ps1</code>: detect AutoCAD / Civil 3D, register autoload, guide you through the AI settings.</li>
       <li><b>Done.</b> Tick "open the manual" and start AutoCAD or Civil 3D.</li>
@@ -405,7 +406,7 @@
     </div>
 
     <h3 id="ch1-3-en">1.3 Silent install (enterprise)</h3>
-    <p><code>new-acad-setup-v1.18.3.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART</code></p>
+    <p><code>new-acad-setup-v1.19.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART</code></p>
     <div class="callout warn">
       <span class="t">Silent install skips the setup wizard</span>
       Because of <code>skipifsilent</code> it does <b>not</b> detect Civil 3D and does <b>not</b> write configuration. Fill in the key from the palette afterwards, or pre-seed <code>config.json</code> (fields in <a href="#ch3">chapter 3</a>).
@@ -518,6 +519,15 @@
       <li>想让它忘掉：清空那个文件，或用「更多 → 全部清理」。</li>
       <li class="muted">长期记忆是<b>本地文件</b>，不会上传到任何地方。</li>
     </ul>
+
+    <h3 id="ch2-9-zh">2.9 启动时不弹面板（只用 MCP）</h3>
+    <p>只用 MCP（比如在别的 AI 客户端里调 CAD）时，不需要每次启动都看见面板。</p>
+    <ul>
+      <li>面板配置区最后一行「启动行为」：取消勾选<b>「启动时显示面板」</b>，设置会保存，下次启动生效。</li>
+      <li>关掉后 <b>MCP 和后台服务照常自启</b>，只是不弹面板；命令行会提示一句。</li>
+      <li>要用面板时，在 CAD 命令行输入 <code>HANK_SHOW</code> 即可打开。</li>
+      <li class="muted">想恢复自动弹出，重新勾选这一项即可。</li>
+    </ul>
   </div>
 
   <div class="en">
@@ -584,6 +594,15 @@
       <li>To make it forget: empty the file, or "More → Clean everything".</li>
       <li class="muted">It is a <b>local file</b>; nothing is uploaded.</li>
     </ul>
+
+    <h3 id="ch2-9-en">2.9 Hide the panel at startup (MCP only)</h3>
+    <p>If you only use the MCP bridge (driving CAD from another AI client), you do not need the panel every time.</p>
+    <ul>
+      <li>Last row of the settings block ("On startup"): clear <b>"Show the panel at startup"</b>. The choice is saved and applies next launch.</li>
+      <li>The <b>MCP bridge and background service still start</b>; only the panel stays hidden, and the command line says so.</li>
+      <li>To open the panel, type <code>HANK_SHOW</code> in the CAD command line.</li>
+      <li class="muted">Tick it again to restore auto-show.</li>
+    </ul>
   </div>
 </section>
 
@@ -635,6 +654,7 @@
       <tr><td><code>project</code></td><td>当前项目名，空 = 全局模式</td></tr>
       <tr><td><code>limits</code></td><td>读写体积/字符上限、图片体积上限等安全阈值</td></tr>
       <tr><td><code>knowledgeSources</code></td><td>只读知识源目录列表</td></tr>
+      <tr><td><code>ui.showOnStartup</code></td><td><code>false</code> = 启动时不弹面板（MCP 照常自启，<code>HANK_SHOW</code> 手动打开）；默认 <code>true</code></td></tr>
     </table>
 
     <h3 id="ch3-5-zh">3.5 能删 / 别动</h3>
@@ -691,6 +711,7 @@
       <tr><td><code>project</code></td><td>Current project; empty = global mode</td></tr>
       <tr><td><code>limits</code></td><td>Size/character caps for reads and writes, image cap</td></tr>
       <tr><td><code>knowledgeSources</code></td><td>Read-only knowledge folders</td></tr>
+      <tr><td><code>ui.showOnStartup</code></td><td><code>false</code> = do not show the panel at startup (MCP still starts; open with <code>HANK_SHOW</code>); defaults to <code>true</code></td></tr>
     </table>
 
     <h3 id="ch3-5-en">3.5 Safe to delete / leave alone</h3>
@@ -762,6 +783,13 @@
       <li><b>作用</b>：把这次工程的对话、工作流记录、AI 写出的文件装进一个独立文件夹。</li>
       <li><b>会发生什么</b>：「建立」→ 建 <code>exchange\projects\&lt;名字&gt;\</code> 并切过去；「打开」→ 资源管理器定位；「清理」→ 删整个项目目录（<b>不可恢复</b>，二次确认）。</li>
       <li><b>别这么用</b>：清理前先确认里面没有你要留的工作流记录和导出文件。</li>
+    </ul>
+
+    <h4>启动时显示面板<span class="tag">配置区最后一行</span></h4>
+    <ul class="spec">
+      <li><b>作用</b>：控制每次启动 CAD 时要不要自动弹出面板。默认勾选（= 现在的行为）。</li>
+      <li><b>会发生什么</b>：取消勾选后写进 <code>config.json</code>（<code>ui.showOnStartup=false</code>），<b>下次启动生效</b>：MCP 桥接与后台服务照常自启，只是不弹面板，命令行会提示一句。</li>
+      <li><b>要用面板时</b>：在 CAD 命令行输入 <code>HANK_SHOW</code>。</li>
     </ul>
 
     <h4>界面语言<span class="tag">配置区</span></h4>
@@ -986,6 +1014,13 @@
       <li><b>Do not</b>: clear before checking for workflow records and exports you want to keep.</li>
     </ul>
 
+    <h4>Show the panel at startup<span class="tag">last row of settings</span></h4>
+    <ul class="spec">
+      <li><b>What</b>: whether the palette opens automatically on each CAD start. Ticked by default (current behaviour).</li>
+      <li><b>Happens</b>: clearing it writes <code>ui.showOnStartup=false</code> to <code>config.json</code> and applies on the <b>next start</b>: the MCP bridge and background service still start, only the panel stays hidden (the command line says so).</li>
+      <li><b>To open it</b>: type <code>HANK_SHOW</code> in the CAD command line.</li>
+    </ul>
+
     <h4>Language<span class="tag">settings</span></h4>
     <ul class="spec">
       <li><b>What</b>: Automatic (follow Windows) / Chinese / English.</li>
@@ -1190,6 +1225,11 @@
       <li>点「开始回放」→ 逐条确认 → 跑完。</li>
 
     </ol>
+    <p>列表里有两列数字，各管一件事：<b>结果</b>看这次任务成没成；<b>可复用性</b>看这条记录下次换张图、换组参数还能不能按原样重放。</p>
+    <ul>
+      <li>没成功的那次记 0 分——它没法替你复现成功。</li>
+      <li>这个分数只是挑记录的参考，不代表活干得好不好，也会随版本调整。</li>
+    </ul>
     <div class="callout warn">
       <span class="t">两条硬规矩</span>
       <ul>
@@ -1251,6 +1291,11 @@
       <li>Press "Replay" → the <b>binding table</b> appears (`distance = 50` and friends). Edit the values.</li>
       <li>Press "Start replay" → approve step by step → done.</li>
     </ol>
+    <p>Two numbers sit side by side, each answering one question: <b>Result</b> = did this run succeed; <b>Reusable</b> = can this record be replayed as-is on another drawing or with new values.</p>
+    <ul>
+      <li>A run that did not succeed scores 0 — it cannot reproduce a success for you.</li>
+      <li>The number only helps you pick which record to replay. It is not a quality grade, and it will keep changing between versions.</li>
+    </ul>
     <div class="callout warn">
       <span class="t">Two hard rules</span>
       <ul>
@@ -1538,8 +1583,8 @@
 </section>
 
 <footer>
-  <span class="zh">new-acad 使用手册 · 对应版本 v1.18.3 · 2026-11-30</span>
-  <span class="en">new-acad User Guide · for version v1.18.3 · 2026-11-30</span>
+  <span class="zh">new-acad 使用手册 · 对应版本 v1.19.0 · 2026-12-01</span>
+  <span class="en">new-acad User Guide · for version v1.19.0 · 2026-12-01</span>
 </footer>
 
 </main>

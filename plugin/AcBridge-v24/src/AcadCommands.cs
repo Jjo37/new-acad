@@ -609,6 +609,14 @@ public static partial class AcadCommands
   public static Task<object?> ExecuteCommandAsync(JsonObject? parameters)
   {
     var command = PluginRuntime.GetRequiredString(parameters, "command");
+    // 2026-12-05: a LISP expression is not a CAD command; editor.Command throws eInvalidInput.
+    if (command.TrimStart().StartsWith("("))
+      return Task.FromResult<object?>(new Dictionary<string, object?>
+      {
+        ["command"] = command,
+        ["error"] = "This looks like a LISP expression. executeCommand runs CAD commands; use runLisp for LISP.",
+        ["status"] = "Blocked",
+      });
     // 交互式命令白名单拦截:这些命令需要用户输入,直接执行会挂起串行队列
     var interactive = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
@@ -679,26 +687,36 @@ public static partial class AcadCommands
     });
   }
 
-    public static Task<object?> RunLispAsync(JsonObject? parameters)
+      public static Task<object?> RunLispAsync(JsonObject? parameters)
   {
     var lisp = PluginRuntime.GetRequiredString(parameters, "lisp");
-    // 2026-08-07 修复: App.Invoke 在 25.0.58 全坏(eInvalidInput)→ 改 SendStringToExecute 投递 LISP(命令队列安全通道)
-    return CivilExecution.ExecuteInCommandContextAsync(async () =>
+    // 2026-12-05: the old implementation called SendStringToExecute inside
+    // ExecuteInCommandContextAsync. It returned status=queued but the string was
+    // never executed (verified with a LISP that writes a file: file never appeared).
+    // SendStringToExecute must run on the idle loop, outside that context.
+    if (lisp.Length > 4000)
     {
-      var doc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
-      if (doc == null) return (object?)new Dictionary<string, object?> { ["error"] = "no active document" };
-      // 2026-08-12 M1 修复: 超 400 字符不再静默截断(截断点可能在表达式中间→括号不配对→静默失败), 直接报错要求分段
-      if (lisp.Length > 400)
-        return (object?)new Dictionary<string, object?> { ["error"] = Loc.Tk("error.lispTooLong", ("n", lisp.Length)), ["status"] = "Blocked" };
+      return Task.FromResult<object?>(new Dictionary<string, object?>
+      {
+        ["error"] = $"LISP expression is {lisp.Length} characters; the limit is 4000. Put the body in a .lsp file and call runLisp with (load \"C:/path/file.lsp\").",
+        ["status"] = "Blocked",
+      });
+    }
+    return CivilExecution.ExecuteOnIdleAsync(() =>
+    {
+      var doc = App.DocumentManager.MdiActiveDocument;
+      if (doc == null)
+        return (object?)new Dictionary<string, object?> { ["error"] = "no active document" };
       doc.SendStringToExecute("(" + lisp + ") ", true, false, false);
       return (object?)new Dictionary<string, object?>
       {
-        ["lisp"] = lisp.Length > 80 ? lisp.Substring(0, 80) + "..." : lisp,
-        ["status"] = "queued",
-        ["note"] = "LISP dispatched (no return channel; suitable for action scripts — use dedicated methods for queries)",
+        ["lisp"] = lisp.Length > 120 ? lisp.Substring(0, 120) + "..." : lisp,
+        ["status"] = "dispatched",
+        ["note"] = "Dispatched on the AutoCAD idle loop. There is no return channel; verify the side effect (a file, a new entity, ...) before assuming success.",
       };
     });
   }
+
 
   // ========== 实体操作 ==========
 
@@ -1720,42 +1738,139 @@ public static partial class AcadCommands
 
   // ========== Phase 5: 文字与外部参照==========
 
-  public static Task<object?> EditTextAsync(JsonObject? parameters)
+    public static Task<object?> EditTextAsync(JsonObject? parameters)
   {
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
     var newText = PluginRuntime.GetRequiredString(parameters, "newText");
+    var useRawContents = PluginRuntime.GetOptionalBool(parameters, "rawContents") ?? false;
     return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
-      var dbText = CivilObjectUtils.GetRequiredObject<DBText>(transaction, id, OpenMode.ForWrite);
-      dbText.TextString = newText;
-      return (object?)new Dictionary<string, object?> { ["editedText"] = handle, ["newText"] = newText };
+      if (id.IsNull)
+        throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"No object with handle {handle}.");
+      var ent = transaction.GetObject(id, OpenMode.ForWrite);
+      string before;
+      string after;
+      string kind;
+      var formattingLost = false;
+      switch (ent)
+      {
+        case MText mt:
+          before = mt.Text ?? "";
+          formattingLost = !string.Equals(mt.Contents ?? before, before, StringComparison.Ordinal);
+          mt.Contents = useRawContents ? newText : TextTargets.ToMTextContents(newText);
+          after = mt.Text ?? "";
+          kind = "MText";
+          break;
+        case MLeader ml:
+        {
+          var mlText = ml.MText;
+          if (mlText == null)
+            throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"MLeader {handle} has no MText content.");
+          before = mlText.Text ?? "";
+          formattingLost = !string.Equals(mlText.Contents ?? before, before, StringComparison.Ordinal);
+          mlText.Contents = useRawContents ? newText : TextTargets.ToMTextContents(newText);
+          ml.MText = mlText;
+          after = ml.MText.Text ?? "";
+          kind = "MLeader";
+          break;
+        }
+        case DBText txt:
+          before = txt.TextString ?? "";
+          txt.TextString = newText;
+          after = txt.TextString ?? "";
+          kind = txt is AttributeReference ? "AttributeReference" : (txt is AttributeDefinition ? "AttributeDefinition" : "DBText");
+          break;
+        default:
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"Handle {handle} is {ent.GetRXClass().Name}, not a text object. editText supports DBText, MText, AttributeReference and AttributeDefinition.");
+      }
+      var verified = string.Equals(after, newText, StringComparison.Ordinal) ||
+                     string.Equals(after.Replace("\r\n", "\n"), newText.Replace("\r\n", "\n"), StringComparison.Ordinal);
+      return (object?)new Dictionary<string, object?>
+      {
+        ["editedText"] = handle,
+        ["kind"] = kind,
+        ["previousText"] = before,
+        ["newText"] = after,
+        ["requestedText"] = newText,
+        ["verified"] = verified,
+        ["formattingLost"] = formattingLost,
+      };
     });
   }
 
-  public static Task<object?> ScaleTextAsync(JsonObject? parameters)
+
+    public static Task<object?> ScaleTextAsync(JsonObject? parameters)
   {
     var handles = PluginRuntime.GetParameter(parameters, "handles") as JsonArray;
     var scaleFactor = PluginRuntime.GetRequiredDouble(parameters, "scaleFactor");
+    if (scaleFactor <= 0)
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "scaleFactor must be greater than zero.");
     return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
     {
       var scaled = new List<string>();
+      var failed = new List<Dictionary<string, object?>>();
       if (handles != null)
       {
         foreach (var n in handles)
         {
           var h = n?.GetValue<string>();
           if (string.IsNullOrEmpty(h)) continue;
-          var id = HandleToObjectId(database, h);
-          if (id.IsNull) continue;
-          var txt = CivilObjectUtils.GetRequiredObject<DBText>(transaction, id, OpenMode.ForWrite);
-          txt.Height *= scaleFactor;
-          scaled.Add(h);
+          var id = HandleToObjectId(database, h!);
+          if (id.IsNull) { failed.Add(new Dictionary<string, object?> { ["handle"] = h, ["reason"] = "not found" }); continue; }
+          try
+          {
+            var ent = transaction.GetObject(id, OpenMode.ForWrite);
+            double before;
+            double after;
+            switch (ent)
+            {
+              case MText mt:
+                before = mt.TextHeight;
+                mt.TextHeight = before * scaleFactor;
+                after = mt.TextHeight;
+                break;
+              case MLeader ml when ml.MText != null:
+              {
+                var mlText = ml.MText;
+                before = mlText.TextHeight;
+                mlText.TextHeight = before * scaleFactor;
+                ml.MText = mlText;
+                after = ml.MText.TextHeight;
+                break;
+              }
+              case DBText txt:
+                before = txt.Height;
+                txt.Height = before * scaleFactor;
+                after = txt.Height;
+                break;
+              default:
+                failed.Add(new Dictionary<string, object?> { ["handle"] = h, ["reason"] = "not a text object: " + ent.GetRXClass().Name });
+                continue;
+            }
+            if (Math.Abs(after - before * scaleFactor) <= 1e-9)
+              scaled.Add(h!);
+            else
+              failed.Add(new Dictionary<string, object?> { ["handle"] = h, ["reason"] = "read-back mismatch", ["expected"] = before * scaleFactor, ["actual"] = after });
+          }
+          catch (System.Exception ex)
+          {
+            failed.Add(new Dictionary<string, object?> { ["handle"] = h, ["reason"] = ex.Message });
+          }
         }
       }
-      return (object?)new Dictionary<string, object?> { ["scaleText"] = scaleFactor, ["scaled"] = scaled };
+      return (object?)new Dictionary<string, object?>
+      {
+        ["scaleText"] = scaleFactor,
+        ["scaled"] = scaled,
+        ["scaledCount"] = scaled.Count,
+        ["failedCount"] = failed.Count,
+        ["failed"] = failed,
+      };
     });
   }
+
 
   public static Task<object?> AttachXrefAsync(JsonObject? parameters)
   {

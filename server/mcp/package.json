@@ -5,7 +5,7 @@
   "main": "build/index.js",
   "type": "module",
   "engines": {
-    "node": ">=18.17.0"
+    "node": ">=22.19.0"
   },
   "bin": {
     "civil3d-mcp": "./build/index.js"

@@ -41,12 +41,16 @@ public static partial class EditCommands
     var pickY = PluginRuntime.GetRequiredDouble(parameters, "pickY");
     var pickZ = PluginRuntime.GetOptionalDouble(parameters, "pickZ") ?? 0;
 
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double trimLengthBefore = -1;
+    double trimRemovedLength = -1;
+
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var modelSpace = ModelSpace(transaction, database);
       var target = CivilObjectUtils.GetRequiredObject<Curve>(transaction, ToObjectId(database, targetHandle), OpenMode.ForWrite);
       var cutting = CivilObjectUtils.GetRequiredObject<Entity>(transaction, ToObjectId(database, cuttingHandle), OpenMode.ForRead);
 
+      trimLengthBefore = MutationEvidence.CurveLength(target);
       var points = new Point3dCollection();
       target.IntersectWith(cutting, Intersect.OnBothOperands, points, System.IntPtr.Zero, System.IntPtr.Zero);
       if (points.Count == 0)
@@ -79,6 +83,7 @@ public static partial class EditCommands
       if (toRemove == null || kept.Count < 2)
         throw new JsonRpcDispatchException("CIVIL3D.INTERNAL_ERROR", Loc.Tk("error.splitFailed"));
       kept.Remove(toRemove);
+      trimRemovedLength = MutationEvidence.CurveLength(toRemove);
 
       var keptHandles = new List<string>();
       foreach (var piece in kept)
@@ -99,6 +104,26 @@ public static partial class EditCommands
         ["removedSegments"] = 1,
         ["method"] = "geometry",
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var keptHandles = dict.TryGetValue("keptHandles", out var kv) ? kv as System.Collections.Generic.List<string> : null;
+      if (keptHandles == null || keptHandles.Count == 0) return MutationEvidence.Mark(dict, false, "response carries no kept handles");
+      if (trimLengthBefore <= 0) return MutationEvidence.Mark(dict, false, "could not measure the curve before trimming");
+      var keptTotal = 0.0;
+      var missing = new List<string>();
+      foreach (var kh in keptHandles)
+      {
+        if (!MutationEvidence.TryResolve(database, vtx, kh, out var piece) || piece is not Curve pc) { missing.Add(kh); continue; }
+        keptTotal += MutationEvidence.CurveLength(pc);
+      }
+      var sourceGone = MutationEvidence.IsGone(database, vtx, targetHandle);
+      var sum = keptTotal + System.Math.Max(0.0, trimRemovedLength);
+      var lengthOk = MutationEvidence.Near(sum, trimLengthBefore, 1e-4 * System.Math.Max(1.0, trimLengthBefore));
+      var ok = missing.Count == 0 && sourceGone && lengthOk && keptTotal < trimLengthBefore;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "kept=" + keptTotal + " + removed=" + trimRemovedLength + " vs before=" + trimLengthBefore + ", sourceGone=" + sourceGone + ", missing=" + string.Join(",", missing),
+        new Dictionary<string, object?> { ["actualKeptLength"] = keptTotal, ["removedLength"] = trimRemovedLength, ["lengthBefore"] = trimLengthBefore, ["actualSourceGone"] = sourceGone });
     });
   }
 
@@ -109,11 +134,15 @@ public static partial class EditCommands
     var boundaryHandle = PluginRuntime.GetRequiredString(parameters, "boundaryHandle");
     var extendStartParam = PluginRuntime.GetOptionalBool(parameters, "extendStart");
 
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double extendLengthBefore = -1;
+    double[] extendEndPoint = new double[0];
+
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var target = CivilObjectUtils.GetRequiredObject<Curve>(transaction, ToObjectId(database, targetHandle), OpenMode.ForWrite);
       var boundary = CivilObjectUtils.GetRequiredObject<Entity>(transaction, ToObjectId(database, boundaryHandle), OpenMode.ForRead);
 
+      extendLengthBefore = MutationEvidence.CurveLength(target);
       var points = new Point3dCollection();
       target.IntersectWith(boundary, Intersect.ExtendThis, points, System.IntPtr.Zero, System.IntPtr.Zero);
       if (points.Count == 0)
@@ -132,6 +161,7 @@ public static partial class EditCommands
 
       var extendStart = extendStartParam ?? (bestPoint.DistanceTo(start) < bestPoint.DistanceTo(end));
       target.Extend(extendStart, bestPoint);
+      extendEndPoint = new[] { bestPoint.X, bestPoint.Y, bestPoint.Z };
 
       return new Dictionary<string, object?>
       {
@@ -143,6 +173,18 @@ public static partial class EditCommands
         ["newEndPoint"] = new[] { target.EndPoint.X, target.EndPoint.Y, target.EndPoint.Z },
         ["method"] = "geometry",
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (extendLengthBefore <= 0) return MutationEvidence.Mark(dict, false, "could not measure the curve before extending");
+      if (!MutationEvidence.TryResolve(database, vtx, targetHandle, out var ent2) || ent2 is not Curve ec)
+        return MutationEvidence.Mark(dict, false, "extended curve missing after commit");
+      var after = MutationEvidence.CurveLength(ec);
+      var reached = extendEndPoint.Length == 3 && (MutationEvidence.NearPoint(ec.StartPoint, new Point3d(extendEndPoint[0], extendEndPoint[1], extendEndPoint[2]), 1e-4) || MutationEvidence.NearPoint(ec.EndPoint, new Point3d(extendEndPoint[0], extendEndPoint[1], extendEndPoint[2]), 1e-4));
+      var ok = after > extendLengthBefore && reached;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "length " + extendLengthBefore + " -> " + after + ", reachedBoundaryPoint=" + reached,
+        new Dictionary<string, object?> { ["actualLength"] = after, ["lengthBefore"] = extendLengthBefore, ["actualReachedBoundaryPoint"] = reached });
     });
   }
 

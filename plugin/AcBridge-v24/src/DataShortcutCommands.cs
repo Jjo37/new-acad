@@ -56,11 +56,17 @@ public static class DataShortcutCommands
         RegisterShortcutCandidate(corridor, "corridor", incoming, exportable);
       }
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["incoming"] = incoming,
         ["exportable"] = exportable,
+        ["incomingCount"] = incoming.Count,
+        ["exportableCount"] = exportable.Count,
+        ["count"] = incoming.Count + exportable.Count,
       };
+      // 2026-12-12 P1: 两张表都空时说明是“当前项目没数据”而不是“读失败”。
+      if (result["count"] is int total && total == 0) result["emptyReason"] = "no data shortcut candidates in this project";
+      return result;
     });
   }
 
@@ -83,6 +89,9 @@ public static class DataShortcutCommands
         ["projectFolder"] = projectFolder,
         ["status"] = "initiated",
         ["dialogRequired"] = true,
+        // 2026-12-12: 命令只是把对话框拉起来，图纸状态要等用户确认后才会变 —— 不能声称已验证。
+        ["verified"] = false,
+        ["verificationDetail"] = "the Create Data Shortcuts dialog is modal: nothing is published until the user confirms in Civil 3D; re-run listDataShortcuts after the dialog closes",
         ["command"] = "CreateDataShortcuts",
         ["notes"] = new List<string>
         {

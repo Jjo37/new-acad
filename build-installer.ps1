@@ -73,12 +73,12 @@ Name: "chinesesimplified"; MessagesFile: "{#SourcePath}tools\ChineseSimplified.i
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
-chinesesimplified.CleanUserDataPrompt=卸载 new-acad 前，请选择怎么处理你的数据。\n\n“是” = 删除个人数据：AI 服务密钥、程序配置、项目文件和 AI 记忆。删除后无法恢复。\n“否” = 只卸载程序，保留这些数据，方便以后重装（推荐）。\n\n无论选哪个，程序文件、旧插件和运行日志都会清理。
-english.CleanUserDataPrompt=Before removing new-acad, what should happen to your data?\n\nYes = delete personal data: AI service keys, app settings, project files and AI memory. This cannot be undone.\nNo = uninstall the program only and keep this data for a future reinstall (recommended).\n\nEither way, program files, old plugin files and runtime logs are removed.
+chinesesimplified.CleanUserDataPrompt=卸载 new-acad 前，请选择怎么处理你的数据。\n\n“是” = 删除个人数据：AI 服务密钥、程序配置、项目文件、AI 记忆和本机用户知识库（user-knowledge\ 及其缓存）。删除后无法恢复。\n“否” = 只卸载程序，保留这些数据，方便以后重装（推荐）。\n\n无论选哪个，程序文件、旧插件和运行日志都会清理。
+english.CleanUserDataPrompt=Before removing new-acad, what should happen to your data?\n\nYes = delete personal data: AI service keys, app settings, project files, AI memory and the local user knowledge base (user-knowledge\ and its cache). This cannot be undone.\nNo = uninstall the program only and keep this data for a future reinstall (recommended).\n\nEither way, program files, old plugin files and runtime logs are removed.
 chinesesimplified.UninstallCleanDone=new-acad 已卸载，程序文件和个人数据都已删除。\n\n如果这个文件夹还在，可以直接删除：\n%1
-chinesesimplified.UninstallKeepDone=new-acad 已卸载，程序文件已清理。\n\n你的数据保留在这个文件夹：\n%1\n\n包括：配置、项目文件和 AI 记忆。\n以后重装可以直接接着用；不需要时再手动删除这个文件夹。
+chinesesimplified.UninstallKeepDone=new-acad 已卸载，程序文件已清理。\n\n你的数据保留在这个文件夹：\n%1\n\n包括：配置、项目文件、AI 记忆和用户知识库。\n以后重装可以直接接着用；不需要时再手动删除这个文件夹。
 english.UninstallCleanDone=new-acad has been uninstalled. Program files and personal data were removed.\n\nIf this folder still exists, you can delete it: %1
-english.UninstallKeepDone=new-acad has been uninstalled. Program files were removed.\n\nYour data is still in this folder:\n%1\n\nIt includes your settings, project files and AI memory.\nA future reinstall can pick it up; delete the folder manually when you no longer need it.
+english.UninstallKeepDone=new-acad has been uninstalled. Program files were removed.\n\nYour data is still in this folder:\n%1\n\nIt includes your settings, project files, AI memory and your knowledge base.\nA future reinstall can pick it up; delete the folder manually when you no longer need it.
 
 [Files]
 Source: "{#SourcePath}\dist\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: "uninstall.ps1,config.json,server\memory\agent-memory.md,server\memory\knowledge.md"

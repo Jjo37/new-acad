@@ -199,17 +199,21 @@ public static class PipeHydraulicsCommands
         ["connectedPipes"] = s.ConnectedPipes,
       }).ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["networkName"] = networkName,
         ["manningsN"] = manningsN,
         ["pipeCount"] = pipes.Count,
+        ["count"] = pipes.Count,
         ["passCount"] = results.Count(r => (string)(r["status"] ?? "") == "OK"),
         ["failCount"] = violations.Count,
         ["pipes"] = results,
         ["violations"] = violations,
         ["structures"] = structureSummary,
       };
+      // 2026-12-12 P1: 没有管道时说明是“管网里没管”，而不是“分析失败”。
+      if (pipes.Count == 0) result["emptyReason"] = "pipe network '" + networkName + "' has no pipes to analyse";
+      return result;
     });
   }
 

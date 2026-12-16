@@ -67,7 +67,7 @@ const path = require('path');
 const CAD_SESSION_KEY = 'agent:main:cad:panel';             // CAD 专属会话
 
 // 2026-08-06 S2: llm 模式（形态 3）——发布版不依赖 OpenClaw，relay 直接调 LLM
-const { handleMessage, clearActivePlan, hasActivePlan, consumeNewTask, probeModel } = require('./llm-agent.js');   // 2026-11-06: probeModel = 面板「测试连接」
+const { handleMessage, clearActivePlan, hasActivePlan, consumeNewTask, probeModel, ingestUserKnowledge } = require('./llm-agent.js');   // 2026-11-06: probeModel = 面板「测试连接」
 const { getLimits } = require('./file-tools.js');   // 2026-10-13 M3: 限额可配（historyKeep 等）
 // 2026-09-22: llm 模式会话历史按作用域分桶并落盘（''=全局 / 项目名）——切项目不串味、重启可续
 const llmHistories = new Map();
@@ -254,7 +254,7 @@ function loadConfig() {
   return {};
 }
 const cfg = loadConfig();
-const port = cfg.relayPort || 19876;
+const port = parseInt(process.env.RELAY_PORT || '', 10) || cfg.relayPort || 19876;   // 2026-12-11: 自测可用 RELAY_PORT 另起实例
 
 // 2026-12-06: relay keeps cfg in memory. The palette writes ui.showOnStartup /
 // ui.palette / knowledgeSources straight to config.json. Without re-reading those
@@ -725,7 +725,9 @@ function flushPending() {
 }
 
 // ---------- HTTP ----------
-let llmChain = Promise.resolve();   // 2026-08-07: llm 消息串行队列（防并发）
+let llmChain = Promise.resolve();
+let kbReindexBusy = false;    // 2026-12-11: 知识库重建互斥（并发请求直接回 busy）
+let kbReindexStartedAt = 0;   // 2026-08-07: llm 消息串行队列（防并发）
 
 
 
@@ -1178,6 +1180,32 @@ const server = http.createServer((req, res) => {
         res.end(JSON.stringify({ ok: true, project: currentProject }));
       } catch(e) { res.end(JSON.stringify({ ok: false, error: e.message })); }
     });
+    return;
+  }
+
+  // ---- GET /kb/status — 知识库索引状态（过期判定，只 lstat 不抽取） ----
+  if (req.method === 'GET' && req.url.split('?')[0] === '/kb/status') {
+    try {
+      const ks = require('./knowledge-sources.js');
+      const force = /[?&]force=1(&|$)/.test(req.url);
+      res.end(JSON.stringify(Object.assign({ ok: true }, ks.getStatus({ force }))));
+    } catch (e) { res.end(JSON.stringify({ ok: false, error: String((e && e.message) || e) })); }
+    return;
+  }
+
+  // ---- POST /kb/reindex — 直接重建知识库索引（不经 LLM，不烧 token） ----
+  if (req.method === 'POST' && req.url.split('?')[0] === '/kb/reindex') {
+    if (kbReindexBusy) { res.end(JSON.stringify({ ok: false, busy: true, startedAt: kbReindexStartedAt })); return; }
+    kbReindexBusy = true; kbReindexStartedAt = Date.now();
+    const t0 = Date.now();
+    Promise.resolve()
+      .then(() => ingestUserKnowledge())
+      .then((report) => {
+        const ks = require('./knowledge-sources.js');
+        res.end(JSON.stringify({ ok: true, ms: Date.now() - t0, report, status: ks.getStatus({ force: true }) }));
+      })
+      .catch((e) => { res.end(JSON.stringify({ ok: false, ms: Date.now() - t0, error: String((e && e.message) || e) })); })
+      .finally(() => { kbReindexBusy = false; });
     return;
   }
 

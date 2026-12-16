@@ -34,10 +34,13 @@ public static class ParcelEditingCommands
         });
       }
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["sites"] = rows,
+        ["count"] = rows.Count,
       };
+      if (rows.Count == 0) result["emptyReason"] = "no site in this drawing (parcels live inside sites)";
+      return result;
     });
   }
 
@@ -70,11 +73,12 @@ public static class ParcelEditingCommands
         });
       }
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["siteName"] = siteName,
         ["siteNameSource"] = siteNameSource,
         ["parcelCount"] = parcels.Count,
+        ["count"] = parcels.Count,
         ["parcels"] = parcels,
         ["units"] = new Dictionary<string, object?>
         {
@@ -83,6 +87,8 @@ public static class ParcelEditingCommands
           ["drawingLinearUnits"] = CivilObjectUtils.LinearUnits(database),
         },
       };
+      if (parcels.Count == 0) result["emptyReason"] = "site '" + siteName + "' has no parcel";
+      return result;
     });
   }
 
@@ -476,12 +482,14 @@ public static class ParcelEditingCommands
     Autodesk.Civil.ApplicationServices.CivilDocument civilDoc,
     Transaction transaction, string siteName, OpenMode mode = OpenMode.ForRead)
   {
+    var names = new List<string?>();
     foreach (ObjectId sid in EnumerateSiteIds(civilDoc))
     {
       var site = CivilObjectUtils.GetRequiredObject<Site>(transaction, sid, mode);
+      names.Add(site.Name);
       if (string.Equals(site.Name, siteName, StringComparison.OrdinalIgnoreCase)) return site;
     }
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Site '{siteName}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Site", siteName, names));
   }
 
   private static Parcel FindParcelByName(Site site, Transaction transaction, string parcelName, OpenMode mode)

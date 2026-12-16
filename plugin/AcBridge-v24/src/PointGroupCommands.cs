@@ -155,6 +155,8 @@ public static class PointGroupCommands
         ["format"] = format,
         ["selectedCount"] = selectedCount,
         ["exportedCount"] = exportedCount,
+        ["count"] = exportedCount,
+        ["returned"] = exportedCount,
         ["truncated"] = truncated,
         ["responseByteBudget"] = byteBudget,
         ["data"] = sb.ToString(),
@@ -180,7 +182,10 @@ public static class PointGroupCommands
     var scaleFactor = PluginRuntime.GetOptionalDouble(parameters, "scaleFactor") ?? 1.0;
     var groupName = PluginRuntime.GetOptionalString(parameters, "groupName");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    // 2026-12-15：提交后回读 —— 每个点的新坐标必须等于「变换前坐标按参数推导」的结果
+    var expected = new Dictionary<uint, Point3d>();
+
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       HashSet<uint>? targetNumbers = null;
 
@@ -229,6 +234,7 @@ public static class PointGroupCommands
         z += translateZ;
 
         SetPointCoordinate(writablePoint, x, y, z);
+        expected[writablePoint.PointNumber] = new Point3d(x, y, z);
         transformedCount++;
       }
 
@@ -241,6 +247,32 @@ public static class PointGroupCommands
         ["rotateRadians"] = rotateRadians,
         ["scaleFactor"] = scaleFactor,
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var verifiedPoints = 0; var mismatched = 0; var detail = new List<string>();
+      foreach (ObjectId objectId in civilDoc.CogoPoints)
+      {
+        var pt = CivilObjectUtils.GetRequiredObject<CogoPoint>(vtx, objectId, OpenMode.ForRead);
+        if (!expected.TryGetValue(pt.PointNumber, out var exp)) continue;
+        if (MutationEvidence.NearPoint(pt.Location, exp, 1e-3)) verifiedPoints++;
+        else
+        {
+          mismatched++;
+          detail.Add(pt.PointNumber + ":(" + pt.Location.X.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "," + pt.Location.Y.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + ")");
+        }
+      }
+      var missing = expected.Count - verifiedPoints - mismatched;
+      if (missing > 0) detail.Add("missing=" + missing);
+      var ok = expected.Count > 0 && mismatched == 0 && missing == 0;
+      return MutationEvidence.Mark(dict, ok, ok ? null : "verifiedPoints=" + verifiedPoints + ", expected=" + expected.Count + (detail.Count > 0 ? " [" + string.Join(",", detail) + "]" : ""),
+        new Dictionary<string, object?>
+        {
+          ["actualVerifiedPoints"] = verifiedPoints,
+          ["actualExpectedPoints"] = expected.Count,
+          ["actualMismatched"] = mismatched + missing,
+        });
     });
   }
 
@@ -254,16 +286,18 @@ public static class PointGroupCommands
     string name,
     OpenMode mode)
   {
+    var names = new List<string?>();
     foreach (ObjectId objectId in civilDoc.PointGroups)
     {
       var group = CivilObjectUtils.GetRequiredObject<PointGroup>(transaction, objectId, mode);
+      names.Add(group.Name);
       if (string.Equals(group.Name, name, StringComparison.OrdinalIgnoreCase))
       {
         return group;
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Point group '{name}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Point group", name, names));
   }
 
   private static void ApplyStandardQuery(

@@ -158,7 +158,7 @@ public static partial class AcadCommands
     var closed = PluginRuntime.GetOptionalInt(parameters, "closed") == 1;
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
 
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
       var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
@@ -222,6 +222,25 @@ public static partial class AcadCommands
         ["color"] = created.Color.ToString(),
         ["layer"] = created.Layer,
       };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 提交后回读 —— 顶点数/闭合/图层对得上才算成功（P33 曾出现 0 顶点还报成功）。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var handle = dict.TryGetValue("handle", out var h) ? h as string : null;
+      if (!MutationEvidence.TryResolve(database, vtx, handle, out var ent) || ent is not Polyline actual)
+        return MutationEvidence.Mark(dict, false, "polyline not found after commit (handle=" + (handle ?? "?") + ")");
+      var vertexOk = actual.NumberOfVertices == pointsNode.Count;
+      var closedOk = actual.Closed == closed;
+      var layerOk = string.IsNullOrWhiteSpace(layerName) || string.Equals(actual.Layer, layerName, StringComparison.OrdinalIgnoreCase);
+      var ok = vertexOk && closedOk && layerOk;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : $"vertexOk={vertexOk} (expected {pointsNode.Count}, actual {actual.NumberOfVertices}), closedOk={closedOk}, layerOk={layerOk}",
+        new Dictionary<string, object?>
+        {
+          ["actualVertexCount"] = actual.NumberOfVertices,
+          ["actualClosed"] = actual.Closed,
+          ["actualLayer"] = actual.Layer,
+        });
     });
   }
 
@@ -235,7 +254,9 @@ public static partial class AcadCommands
     var rotation = PluginRuntime.GetOptionalDouble(parameters, "rotation") ?? 0d;
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
 
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    var createdHandle = "";
+
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
       var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
@@ -259,9 +280,11 @@ public static partial class AcadCommands
 
       var created = CivilObjectUtils.GetRequiredObject<DBText>(transaction, textId, OpenMode.ForRead);
 
+      createdHandle = CivilObjectUtils.GetHandle(created);
+
       return new Dictionary<string, object?>
       {
-        ["handle"] = CivilObjectUtils.GetHandle(created),
+        ["handle"] = createdHandle,
         ["text"] = created.TextString,
         ["x"] = created.Position.X,
         ["y"] = created.Position.Y,
@@ -270,6 +293,26 @@ public static partial class AcadCommands
         ["rotation"] = created.Rotation,
         ["layer"] = created.Layer,
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (dict.ContainsKey("error")) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, createdHandle, out var ent) || ent is not DBText read)
+        return MutationEvidence.Mark(dict, false, "text entity missing after commit");
+      var problems = new List<string>();
+      if (!string.Equals(read.TextString, text, StringComparison.Ordinal)) problems.Add("text='" + read.TextString + "'");
+      if (!MutationEvidence.Near(read.Height, height)) problems.Add("height=" + read.Height);
+      if (!MutationEvidence.NearPoint(read.Position, new Point3d(x, y, z), 1e-4)) problems.Add("position=" + read.Position);
+      if (!MutationEvidence.Near(read.Rotation, rotation)) problems.Add("rotation=" + read.Rotation);
+      var ok = problems.Count == 0;
+      return MutationEvidence.Mark(dict, ok, ok ? null : "read back differs: " + string.Join(", ", problems),
+        new Dictionary<string, object?>
+        {
+          ["actualText"] = read.TextString,
+          ["actualHeight"] = read.Height,
+          ["actualPosition"] = new[] { read.Position.X, read.Position.Y, read.Position.Z },
+          ["actualRotation"] = read.Rotation,
+        });
     });
   }
 
@@ -347,7 +390,7 @@ public static partial class AcadCommands
     var endZ = PluginRuntime.GetOptionalDouble(parameters, "endZ") ?? 0d;
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
 
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
       var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
@@ -377,6 +420,25 @@ public static partial class AcadCommands
         ["length"] = created.Length,
         ["layer"] = created.Layer,
       };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 提交后回读 —— 线段的两端点/图层对得上才算成功。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var handle = dict.TryGetValue("lineId", out var h) ? h as string : null;
+      if (!MutationEvidence.TryResolve(database, vtx, handle, out var ent) || ent is not Line actual)
+        return MutationEvidence.Mark(dict, false, "line not found after commit (handle=" + (handle ?? "?") + ")");
+      var startOk = MutationEvidence.NearPoint(actual.StartPoint, new Point3d(startX, startY, startZ), MutationEvidence.PointTol);
+      var endOk = MutationEvidence.NearPoint(actual.EndPoint, new Point3d(endX, endY, endZ), MutationEvidence.PointTol);
+      var layerOk = string.IsNullOrWhiteSpace(layerName) || string.Equals(actual.Layer, layerName, StringComparison.OrdinalIgnoreCase);
+      var ok = startOk && endOk && layerOk;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : $"startOk={startOk}, endOk={endOk}, layerOk={layerOk}, actualLayer={actual.Layer}",
+        new Dictionary<string, object?>
+        {
+          ["actualStart"] = new[] { actual.StartPoint.X, actual.StartPoint.Y, actual.StartPoint.Z },
+          ["actualEnd"] = new[] { actual.EndPoint.X, actual.EndPoint.Y, actual.EndPoint.Z },
+          ["actualLayer"] = actual.Layer,
+        });
     });
   }
 
@@ -391,7 +453,9 @@ public static partial class AcadCommands
     var rotation = PluginRuntime.GetOptionalDouble(parameters, "rotation") ?? 0d;
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
 
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    var createdHandle = "";
+
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
       var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
@@ -420,9 +484,11 @@ public static partial class AcadCommands
 
       var created = CivilObjectUtils.GetRequiredObject<MText>(transaction, mtextId, OpenMode.ForRead);
 
+      createdHandle = CivilObjectUtils.GetHandle(created);
+
       return new Dictionary<string, object?>
       {
-        ["handle"] = CivilObjectUtils.GetHandle(created),
+        ["handle"] = createdHandle,
         ["text"] = created.Contents,
         ["x"] = created.Location.X,
         ["y"] = created.Location.Y,
@@ -432,6 +498,26 @@ public static partial class AcadCommands
         ["width"] = created.Width,
         ["layer"] = created.Layer,
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (dict.ContainsKey("error")) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, createdHandle, out var ent) || ent is not MText read)
+        return MutationEvidence.Mark(dict, false, "mtext entity missing after commit");
+      var problems = new List<string>();
+      if (!string.Equals(read.Contents, text, StringComparison.Ordinal)) problems.Add("contents='" + read.Contents + "'");
+      if (!MutationEvidence.Near(read.TextHeight, textHeight)) problems.Add("textHeight=" + read.TextHeight);
+      if (!MutationEvidence.NearPoint(read.Location, new Point3d(x, y, z), 1e-4)) problems.Add("location=" + read.Location);
+      if (width > 0 && !MutationEvidence.Near(read.Width, width, 1e-3)) problems.Add("width=" + read.Width);
+      var ok = problems.Count == 0;
+      return MutationEvidence.Mark(dict, ok, ok ? null : "read back differs: " + string.Join(", ", problems),
+        new Dictionary<string, object?>
+        {
+          ["actualText"] = read.Contents,
+          ["actualTextHeight"] = read.TextHeight,
+          ["actualLocation"] = new[] { read.Location.X, read.Location.Y, read.Location.Z },
+          ["actualWidth"] = read.Width,
+        });
     });
   }
 
@@ -448,9 +534,8 @@ public static partial class AcadCommands
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
     return CivilExecution.ReadAsync<object?>((doc, database, transaction) =>
     {
-      var h = new Autodesk.AutoCAD.DatabaseServices.Handle(long.Parse(handle, System.Globalization.NumberStyles.HexNumber));
-      var id = database.GetObjectId(false, h, 0);
-      if (id.IsNull) return new Dictionary<string, object?> { ["error"] = "not found" };
+      if (!MutationEvidence.TryGetObjectId(database, handle, out var id))
+        return new Dictionary<string, object?> { ["error"] = "not found", ["handle"] = handle };
       var br = transaction.GetObject(id, OpenMode.ForRead) as Autodesk.AutoCAD.DatabaseServices.BlockReference;
       if (br == null) return new Dictionary<string, object?> { ["error"] = "not a block reference" };
 
@@ -500,26 +585,37 @@ public static partial class AcadCommands
   {
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
     var colorIndex = PluginRuntime.GetRequiredInt(parameters, "color");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
-      var h = new Autodesk.AutoCAD.DatabaseServices.Handle(long.Parse(handle, System.Globalization.NumberStyles.HexNumber));
-      var id = database.GetObjectId(false, h, 0);
-      if (id.IsNull) return new Dictionary<string, object?> { ["error"] = "not found" };
+      if (!MutationEvidence.TryGetObjectId(database, handle, out var id))
+        return new Dictionary<string, object?> { ["error"] = "not found", ["handle"] = handle };
       var ent = transaction.GetObject(id, OpenMode.ForWrite) as Autodesk.AutoCAD.DatabaseServices.Entity;
       if (ent == null) return new Dictionary<string, object?> { ["error"] = "not found" };
       ent.Color = Autodesk.AutoCAD.Colors.Color.FromColorIndex(Autodesk.AutoCAD.Colors.ColorMethod.ByAci, (short)colorIndex);
       return new Dictionary<string, object?> { ["handle"] = handle, ["color"] = colorIndex };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (dict.ContainsKey("error")) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, handle, out var ent) || ent == null)
+        return MutationEvidence.Mark(dict, false, "entity missing after commit");
+      var actual = (int)ent.ColorIndex;
+      var ok = actual == colorIndex;
+      return MutationEvidence.Mark(dict, ok, ok ? null : "color index is " + actual + ", expected " + colorIndex,
+        new Dictionary<string, object?> { ["actualColor"] = actual });
     });
   }
 
   public static Task<object?> MirrorEntityAsync(JsonObject? parameters)
   {
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    var matrix = Matrix3d.Identity;
+    Point3d[] probes = Array.Empty<Point3d>();
+    var mirroredHandle = "";
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
-      var h = new Autodesk.AutoCAD.DatabaseServices.Handle(long.Parse(handle, System.Globalization.NumberStyles.HexNumber));
-      var id = database.GetObjectId(false, h, 0);
-      if (id.IsNull) return new Dictionary<string, object?> { ["error"] = "not found" };
+      if (!MutationEvidence.TryGetObjectId(database, handle, out var id))
+        return new Dictionary<string, object?> { ["error"] = "not found", ["handle"] = handle };
       // 2026-11-04（真机抓到，行 682）: 句柄能解析、但对象已被擦除 -> GetObject 抛 eWasErased，
       // 原来一路冒到顶层变成 unhandled failure（INTERNAL_ERROR）。读一个已经不在的图元应该是
       // 「找不到」，并且明确告诉调用方它是被擦除的。
@@ -531,12 +627,13 @@ public static partial class AcadCommands
       }
       if (ent == null) return new Dictionary<string, object?> { ["error"] = "not found" };
 
+      MutationEvidence.TryGetProbePoints(ent, out probes);
       var ext = ent.GeometricExtents;
       var midX = (ext.MinPoint.X + ext.MaxPoint.X) / 2.0;
       var mirrorPt1 = new Autodesk.AutoCAD.Geometry.Point3d(midX, ext.MinPoint.Y, 0);
       var mirrorPt2 = new Autodesk.AutoCAD.Geometry.Point3d(midX, ext.MaxPoint.Y, 0);
       var mirrorLine = new Autodesk.AutoCAD.Geometry.Line3d(mirrorPt1, mirrorPt2);
-      var matrix = Autodesk.AutoCAD.Geometry.Matrix3d.Mirroring(mirrorLine);
+      matrix = Autodesk.AutoCAD.Geometry.Matrix3d.Mirroring(mirrorLine);
 
       var mirroredEnt = ent.GetTransformedCopy(matrix);
       if (mirroredEnt == null) return new Dictionary<string, object?> { ["error"] = "mirror failed" };
@@ -548,12 +645,17 @@ public static partial class AcadCommands
 
       ms.AppendEntity(mirroredEnt);
       transaction.AddNewlyCreatedDBObject(mirroredEnt, true);
+      mirroredHandle = mirroredEnt.Handle.ToString();
 
       return new Dictionary<string, object?>
       {
         ["sourceHandle"] = handle,
-        ["mirroredHandle"] = mirroredEnt.Handle.ToString(),
+        ["mirroredHandle"] = mirroredHandle,
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      return MutationEvidence.VerifyTransform(dict, database, vtx, mirroredHandle, matrix, probes);
     });
   }
 
@@ -674,15 +776,33 @@ public static partial class AcadCommands
   public static Task<object?> DeleteEntityAsync(JsonObject? parameters)
   {
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var h = new Handle(long.Parse(handle, System.Globalization.NumberStyles.HexNumber));
       var id = database.GetObjectId(false, h, 0);
       if (id.IsNull) return new Dictionary<string, object?> { ["error"] = "not found" };
-      var ent = transaction.GetObject(id, OpenMode.ForWrite) as Entity;
+      Entity? ent;
+      try
+      {
+        ent = transaction.GetObject(id, OpenMode.ForWrite) as Entity;
+      }
+      catch (Autodesk.AutoCAD.Runtime.Exception aex) when (aex.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.WasErased)
+      {
+        // 2026-12-12 P1 真机：已擦除的 handle 会让 GetObject 抛 eWasErased，
+        // 旧实现直接砸成 INTERNAL_ERROR —— 用户看到「插件崩了」其实只是「已经不在了」。
+        return new Dictionary<string, object?> { ["error"] = "not found", ["alreadyErased"] = true };
+      }
       if (ent == null) return new Dictionary<string, object?> { ["error"] = "not found" };
       ent.Erase(true);
       return new Dictionary<string, object?> { ["deleted"] = handle };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 删除后回读 —— handle 真的解析不到才算删成功。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (dict.ContainsKey("error")) return raw;   // 本来就找不到，不需要验证
+      var gone = MutationEvidence.IsGone(database, vtx, handle);
+      return MutationEvidence.Mark(dict, gone, gone ? null : "entity still resolvable after commit",
+        new Dictionary<string, object?> { ["actualGone"] = gone });
     });
   }
 
@@ -691,15 +811,41 @@ public static partial class AcadCommands
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
     var dx = PluginRuntime.GetRequiredDouble(parameters, "dx");
     var dy = PluginRuntime.GetRequiredDouble(parameters, "dy");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var h = new Handle(long.Parse(handle, System.Globalization.NumberStyles.HexNumber));
       var id = database.GetObjectId(false, h, 0);
       if (id.IsNull) return new Dictionary<string, object?> { ["error"] = "not found" };
       var ent = transaction.GetObject(id, OpenMode.ForWrite) as Entity;
       if (ent == null) return new Dictionary<string, object?> { ["error"] = "not found" };
+      // 2026-12-12 P1: 记住位移前的外框最小点，提交后用它判断"真的移了 dx,dy"。
+      var before = ent.GeometricExtents.MinPoint;
       ent.TransformBy(Autodesk.AutoCAD.Geometry.Matrix3d.Displacement(new Vector3d(dx, dy, 0)));
-      return new Dictionary<string, object?> { ["moved"] = handle, ["dx"] = dx, ["dy"] = dy };
+      return new Dictionary<string, object?> { ["moved"] = handle, ["dx"] = dx, ["dy"] = dy, ["beforeMin"] = new[] { before.X, before.Y, before.Z } };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 提交后回读外框 —— 位移量对得上才算成功。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (dict.ContainsKey("error")) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, handle, out var ent) || ent == null)
+        return MutationEvidence.Mark(dict, false, "entity missing after commit");
+      double[]? beforeArr = null;
+      if (dict.TryGetValue("beforeMin", out var bv) && bv is double[] ba) beforeArr = ba;
+      if (beforeArr == null || beforeArr.Length < 2)
+        return MutationEvidence.Mark(dict, false, "beforeMin missing (cannot verify)");
+      Point3d after;
+      try { after = ent.GeometricExtents.MinPoint; }
+      catch (System.Exception vex) { return MutationEvidence.Mark(dict, false, "extents unavailable: " + vex.GetType().Name); }
+      var expect = new Point3d(beforeArr[0] + dx, beforeArr[1] + dy, beforeArr[2]);
+      var ok = MutationEvidence.NearPoint(after, expect, 1e-4);
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : $"expected min {expect}, actual {after}",
+        new Dictionary<string, object?>
+        {
+          ["actualMinAfter"] = new[] { after.X, after.Y, after.Z },
+          ["actualDeltaX"] = after.X - beforeArr[0],
+          ["actualDeltaY"] = after.Y - beforeArr[1],
+        });
     });
   }
 
@@ -709,9 +855,10 @@ public static partial class AcadCommands
     var handles = ParseHandleArray(parameters, "handles");
     var dx = PluginRuntime.GetOptionalDouble(parameters, "dx") ?? 0;
     var dy = PluginRuntime.GetOptionalDouble(parameters, "dy") ?? 0;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var ok = 0; var failed = new List<string>();
+      var created = new List<Dictionary<string, object?>>();
       foreach (var handle in handles)
       {
         try
@@ -720,26 +867,62 @@ public static partial class AcadCommands
           if (id.IsNull) { failed.Add(handle); continue; }
           var ent = transaction.GetObject(id, OpenMode.ForRead) as Entity;
           if (ent == null) { failed.Add(handle); continue; }
+          var srcMin = ent.GeometricExtents.MinPoint;
           var copy = (Entity)ent.Clone();
           copy.TransformBy(Autodesk.AutoCAD.Geometry.Matrix3d.Displacement(new Autodesk.AutoCAD.Geometry.Vector3d(dx, dy, 0)));
           var bt = transaction.GetObject(database.BlockTableId, OpenMode.ForRead) as BlockTable;
           var ms = transaction.GetObject(bt![BlockTableRecord.ModelSpace], OpenMode.ForWrite) as BlockTableRecord;
-          ms!.AppendEntity(copy);
+          var copyId = ms!.AppendEntity(copy);
           transaction.AddNewlyCreatedDBObject(copy, true);
+          created.Add(new Dictionary<string, object?>
+          {
+            ["handle"] = copyId.Handle.ToString(),
+            ["fromHandle"] = handle,
+            ["fromMin"] = new[] { srcMin.X, srcMin.Y, srcMin.Z },
+          });
           ok++;
         }
         catch { failed.Add(handle); }
       }
-      return (object?)new Dictionary<string, object?> { ["ok"] = ok, ["failed"] = failed };
+      return (object?)new Dictionary<string, object?> { ["ok"] = ok, ["failed"] = failed, ["created"] = created };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 副本必须存在，且外框相对原图元位移了 (dx,dy)。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (dict.TryGetValue("created", out var cv) && cv is List<Dictionary<string, object?>> createdList)
+      {
+        var mismatched = new List<string>();
+        var checkedCount = 0;
+        foreach (var c in createdList)
+        {
+          var ch = c["handle"] as string;
+          if (!MutationEvidence.TryResolve(database, vtx, ch, out var ent) || ent == null) { mismatched.Add((ch ?? "?") + "(missing)"); continue; }
+          Point3d after;
+          try { after = ent.GeometricExtents.MinPoint; }
+          catch { mismatched.Add((ch ?? "?") + "(noExtents)"); continue; }
+          if (c["fromMin"] is double[] from)
+          {
+            checkedCount++;
+            if (!MutationEvidence.NearPoint(after, new Point3d(from[0] + dx, from[1] + dy, from[2]), 1e-4)) mismatched.Add((ch ?? "?") + "(offset)");
+          }
+        }
+        var verified = mismatched.Count == 0 && checkedCount == createdList.Count && createdList.Count > 0;
+        return MutationEvidence.Mark(dict, verified,
+          verified ? null : "mismatched: " + string.Join(",", mismatched),
+          new Dictionary<string, object?> { ["actualChecked"] = checkedCount, ["actualMismatched"] = mismatched });
+      }
+      return MutationEvidence.Mark(dict, false, "created list missing (cannot verify)");
     });
   }
 
   public static Task<object?> MirrorEntitiesAsync(JsonObject? parameters)
   {
     var handles = ParseHandleArray(parameters, "handles");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var ok = 0; var failed = new List<string>();
+      var unverifiable = new List<string>();
+      var beforePts = new Dictionary<string, double[]>();
       foreach (var handle in handles)
       {
         try
@@ -750,6 +933,12 @@ public static partial class AcadCommands
           if (ent == null) { failed.Add(handle); continue; }
           var ext = ent.GeometricExtents;
           var cx = (ext.MinPoint.X + ext.MaxPoint.X) / 2.0;
+          // 2026-12-12 P1: 外框镜像后还是自己（包围盒中心不变），所以只能拿**曲线端点**做判据。
+          if (ent is Curve c0)
+          {
+            var sp = c0.StartPoint; var ep = c0.EndPoint;
+            beforePts[handle] = new[] { sp.X, sp.Y, sp.Z, ep.X, ep.Y, ep.Z, cx };
+          }
           var mirrorMat = Autodesk.AutoCAD.Geometry.Matrix3d.Mirroring(new Autodesk.AutoCAD.Geometry.Line3d(
             new Autodesk.AutoCAD.Geometry.Point3d(cx, ext.MinPoint.Y, 0),
             new Autodesk.AutoCAD.Geometry.Point3d(cx, ext.MaxPoint.Y, 0)));
@@ -758,7 +947,34 @@ public static partial class AcadCommands
         }
         catch { failed.Add(handle); }
       }
-      return (object?)new Dictionary<string, object?> { ["ok"] = ok, ["failed"] = failed };
+      return (object?)new Dictionary<string, object?> { ["ok"] = ok, ["failed"] = failed, ["beforePts"] = beforePts };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (dict.TryGetValue("beforePts", out var bp) && bp is Dictionary<string, double[]> before)
+      {
+        var mismatched = new List<string>();
+        var checkedCount = 0;
+        foreach (var kv in before)
+        {
+          if (!MutationEvidence.TryResolve(database, vtx, kv.Key, out var ent) || ent is not Curve c) { mismatched.Add(kv.Key + "(missing/non-curve)"); continue; }
+          checkedCount++;
+          var b = kv.Value;
+          var cx = b[6];
+          var expStart = new Point3d(2 * cx - b[0], b[1], b[2]);
+          var expEnd = new Point3d(2 * cx - b[3], b[4], b[5]);
+          var a = c.StartPoint; var d = c.EndPoint;
+          // 镜像可能翻转方向 → 端点按集合比对。
+          var direct = MutationEvidence.NearPoint(a, expStart, 1e-4) && MutationEvidence.NearPoint(d, expEnd, 1e-4);
+          var swapped = MutationEvidence.NearPoint(a, expEnd, 1e-4) && MutationEvidence.NearPoint(d, expStart, 1e-4);
+          if (!direct && !swapped) mismatched.Add(kv.Key);
+        }
+        var verified = mismatched.Count == 0 && checkedCount == before.Count;
+        return MutationEvidence.Mark(dict, verified,
+          verified ? null : "mismatched: " + string.Join(",", mismatched),
+          new Dictionary<string, object?> { ["actualChecked"] = checkedCount, ["actualMismatched"] = mismatched });
+      }
+      return MutationEvidence.Mark(dict, false, "beforePts missing (cannot verify)");
     });
   }
 
@@ -768,9 +984,10 @@ public static partial class AcadCommands
     var angleDeg = PluginRuntime.GetRequiredDouble(parameters, "angle");
     var cx = PluginRuntime.GetOptionalDouble(parameters, "cx") ?? 0;
     var cy = PluginRuntime.GetOptionalDouble(parameters, "cy") ?? 0;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var ok = 0; var failed = new List<string>();
+      var beforePts = new Dictionary<string, double[]>();
       var rad = angleDeg * System.Math.PI / 180.0;
       var rotMat = Autodesk.AutoCAD.Geometry.Matrix3d.Rotation(rad, Autodesk.AutoCAD.Geometry.Vector3d.ZAxis, new Autodesk.AutoCAD.Geometry.Point3d(cx, cy, 0));
       foreach (var handle in handles)
@@ -781,12 +998,41 @@ public static partial class AcadCommands
           if (id.IsNull) { failed.Add(handle); continue; }
           var ent = transaction.GetObject(id, OpenMode.ForWrite) as Entity;
           if (ent == null) { failed.Add(handle); continue; }
+          // 2026-12-12 P1: 旋转是刚体变换，曲线端点必须精确落到旋转后的位置。
+          if (ent is Curve c0) { var sp = c0.StartPoint; var ep = c0.EndPoint; beforePts[handle] = new[] { sp.X, sp.Y, sp.Z, ep.X, ep.Y, ep.Z }; }
           ent.TransformBy(rotMat);
           ok++;
         }
         catch { failed.Add(handle); }
       }
-      return (object?)new Dictionary<string, object?> { ["ok"] = ok, ["failed"] = failed };
+      return (object?)new Dictionary<string, object?> { ["ok"] = ok, ["failed"] = failed, ["beforePts"] = beforePts };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (dict.TryGetValue("beforePts", out var bp) && bp is Dictionary<string, double[]> before)
+      {
+        var rad = angleDeg * System.Math.PI / 180.0;
+        var cos = System.Math.Cos(rad);
+        var sin = System.Math.Sin(rad);
+        Point3d Rot(double x, double y, double z) => new Point3d(cx + (x - cx) * cos - (y - cy) * sin, cy + (x - cx) * sin + (y - cy) * cos, z);
+        var mismatched = new List<string>();
+        var checkedCount = 0;
+        foreach (var kv in before)
+        {
+          if (!MutationEvidence.TryResolve(database, vtx, kv.Key, out var ent) || ent is not Curve c) { mismatched.Add(kv.Key + "(missing/non-curve)"); continue; }
+          checkedCount++;
+          var b = kv.Value;
+          var expStart = Rot(b[0], b[1], b[2]);
+          var expEnd = Rot(b[3], b[4], b[5]);
+          var a = c.StartPoint; var d = c.EndPoint;
+          if (!MutationEvidence.NearPoint(a, expStart, 1e-4) || !MutationEvidence.NearPoint(d, expEnd, 1e-4)) mismatched.Add(kv.Key);
+        }
+        var verified = mismatched.Count == 0 && checkedCount == before.Count && checkedCount > 0;
+        return MutationEvidence.Mark(dict, verified,
+          verified ? null : "mismatched: " + string.Join(",", mismatched),
+          new Dictionary<string, object?> { ["actualChecked"] = checkedCount, ["actualMismatched"] = mismatched });
+      }
+      return MutationEvidence.Mark(dict, false, "beforePts missing (cannot verify)");
     });
   }
 
@@ -796,9 +1042,10 @@ public static partial class AcadCommands
     var factor = PluginRuntime.GetRequiredDouble(parameters, "factor");
     var cx = PluginRuntime.GetOptionalDouble(parameters, "cx") ?? 0;
     var cy = PluginRuntime.GetOptionalDouble(parameters, "cy") ?? 0;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var ok = 0; var failed = new List<string>();
+      var beforeSizes = new Dictionary<string, double[]>();
       var scaleMat = Autodesk.AutoCAD.Geometry.Matrix3d.Scaling(factor, new Autodesk.AutoCAD.Geometry.Point3d(cx, cy, 0));
       foreach (var handle in handles)
       {
@@ -808,12 +1055,41 @@ public static partial class AcadCommands
           if (id.IsNull) { failed.Add(handle); continue; }
           var ent = transaction.GetObject(id, OpenMode.ForWrite) as Entity;
           if (ent == null) { failed.Add(handle); continue; }
+          var eb = ent.GeometricExtents;
+          beforeSizes[handle] = new[] { eb.MaxPoint.X - eb.MinPoint.X, eb.MaxPoint.Y - eb.MinPoint.Y };
           ent.TransformBy(scaleMat);
           ok++;
         }
         catch { failed.Add(handle); }
       }
-      return (object?)new Dictionary<string, object?> { ["ok"] = ok, ["failed"] = failed };
+      return (object?)new Dictionary<string, object?> { ["ok"] = ok, ["failed"] = failed, ["factor"] = factor, ["beforeSizes"] = beforeSizes };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 缩放后外框尺寸必须变成原来的 |factor| 倍。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (dict.TryGetValue("beforeSizes", out var bs) && bs is Dictionary<string, double[]> before)
+      {
+        var ratio = Math.Abs(factor);
+        var mismatched = new List<string>();
+        var checkedCount = 0;
+        foreach (var kv in before)
+        {
+          if (!MutationEvidence.TryResolve(database, vtx, kv.Key, out var ent) || ent == null) { mismatched.Add(kv.Key + "(missing)"); continue; }
+          Autodesk.AutoCAD.DatabaseServices.Extents3d ea;
+          try { ea = ent.GeometricExtents; } catch { mismatched.Add(kv.Key + "(noExtents)"); continue; }
+          checkedCount++;
+          var w = ea.MaxPoint.X - ea.MinPoint.X;
+          var h = ea.MaxPoint.Y - ea.MinPoint.Y;
+          var wOk = kv.Value[0] <= 1e-9 ? Math.Abs(w) <= 1e-6 : MutationEvidence.Near(w, kv.Value[0] * ratio, 1e-3);
+          var hOk = kv.Value[1] <= 1e-9 ? Math.Abs(h) <= 1e-6 : MutationEvidence.Near(h, kv.Value[1] * ratio, 1e-3);
+          if (!wOk || !hOk) mismatched.Add(kv.Key);
+        }
+        var verified = mismatched.Count == 0 && checkedCount == before.Count;
+        return MutationEvidence.Mark(dict, verified,
+          verified ? null : "mismatched: " + string.Join(",", mismatched),
+          new Dictionary<string, object?> { ["actualChecked"] = checkedCount, ["actualMismatched"] = mismatched });
+      }
+      return MutationEvidence.Mark(dict, false, "beforeSizes missing (cannot verify)");
     });
   }
 
@@ -822,20 +1098,28 @@ public static partial class AcadCommands
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
     var dx = PluginRuntime.GetOptionalDouble(parameters, "dx") ?? 0;
     var dy = PluginRuntime.GetOptionalDouble(parameters, "dy") ?? 0;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    var matrix = Matrix3d.Displacement(new Vector3d(dx, dy, 0));
+    Point3d[] probes = Array.Empty<Point3d>();
+    var copyHandle = "";
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
-      var h = new Handle(long.Parse(handle, System.Globalization.NumberStyles.HexNumber));
-      var id = database.GetObjectId(false, h, 0);
-      if (id.IsNull) return new Dictionary<string, object?> { ["error"] = "not found" };
+      if (!MutationEvidence.TryGetObjectId(database, handle, out var id))
+        return new Dictionary<string, object?> { ["error"] = "not found", ["handle"] = handle };
       var ent = transaction.GetObject(id, OpenMode.ForRead) as Entity;
-      if (ent == null) return new Dictionary<string, object?> { ["error"] = "not found" };
-      var copy = ent.GetTransformedCopy(Autodesk.AutoCAD.Geometry.Matrix3d.Displacement(new Vector3d(dx, dy, 0)));
+      if (ent == null) return new Dictionary<string, object?> { ["error"] = "not found", ["handle"] = handle };
+      MutationEvidence.TryGetProbePoints(ent, out probes);
+      var copy = ent.GetTransformedCopy(matrix);
       if (copy == null) return new Dictionary<string, object?> { ["error"] = "copy failed" };
       var bt = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
       var ms = (BlockTableRecord)transaction.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
       ms.AppendEntity(copy);
       transaction.AddNewlyCreatedDBObject(copy, true);
-      return new Dictionary<string, object?> { ["source"] = handle, ["copy"] = copy.Handle.ToString() };
+      copyHandle = copy.Handle.ToString();
+      return new Dictionary<string, object?> { ["source"] = handle, ["copy"] = copyHandle, ["dx"] = dx, ["dy"] = dy };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      return MutationEvidence.VerifyTransform(dict, database, vtx, copyHandle, matrix, probes);
     });
   }
 
@@ -845,17 +1129,22 @@ public static partial class AcadCommands
     var angleDeg = PluginRuntime.GetRequiredDouble(parameters, "angle");
     var cx = PluginRuntime.GetOptionalDouble(parameters, "cx") ?? 0;
     var cy = PluginRuntime.GetOptionalDouble(parameters, "cy") ?? 0;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    var center = new Point3d(cx, cy, 0);
+    var matrix = Matrix3d.Rotation(angleDeg * Math.PI / 180.0, Vector3d.ZAxis, center);
+    Point3d[] probes = Array.Empty<Point3d>();
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
-      var h = new Handle(long.Parse(handle, System.Globalization.NumberStyles.HexNumber));
-      var id = database.GetObjectId(false, h, 0);
-      if (id.IsNull) return new Dictionary<string, object?> { ["error"] = "not found" };
+      if (!MutationEvidence.TryGetObjectId(database, handle, out var id))
+        return new Dictionary<string, object?> { ["error"] = "not found", ["handle"] = handle };
       var ent = transaction.GetObject(id, OpenMode.ForWrite) as Entity;
-      if (ent == null) return new Dictionary<string, object?> { ["error"] = "not found" };
-      var rad = angleDeg * System.Math.PI / 180.0;
-      var center = new Autodesk.AutoCAD.Geometry.Point3d(cx, cy, 0);
-      ent.TransformBy(Autodesk.AutoCAD.Geometry.Matrix3d.Rotation(rad, Vector3d.ZAxis, center));
-      return new Dictionary<string, object?> { ["rotated"] = handle, ["angle"] = angleDeg };
+      if (ent == null) return new Dictionary<string, object?> { ["error"] = "not found", ["handle"] = handle };
+      MutationEvidence.TryGetProbePoints(ent, out probes);
+      ent.TransformBy(matrix);
+      return new Dictionary<string, object?> { ["rotated"] = handle, ["angle"] = angleDeg, ["cx"] = cx, ["cy"] = cy };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      return MutationEvidence.VerifyTransform(dict, database, vtx, handle, matrix, probes);
     });
   }
 
@@ -865,16 +1154,22 @@ public static partial class AcadCommands
     var factor = PluginRuntime.GetRequiredDouble(parameters, "factor");
     var cx = PluginRuntime.GetOptionalDouble(parameters, "cx") ?? 0;
     var cy = PluginRuntime.GetOptionalDouble(parameters, "cy") ?? 0;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    var center = new Point3d(cx, cy, 0);
+    var matrix = Matrix3d.Scaling(factor, center);
+    Point3d[] probes = Array.Empty<Point3d>();
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
-      var h = new Handle(long.Parse(handle, System.Globalization.NumberStyles.HexNumber));
-      var id = database.GetObjectId(false, h, 0);
-      if (id.IsNull) return new Dictionary<string, object?> { ["error"] = "not found" };
+      if (!MutationEvidence.TryGetObjectId(database, handle, out var id))
+        return new Dictionary<string, object?> { ["error"] = "not found", ["handle"] = handle };
       var ent = transaction.GetObject(id, OpenMode.ForWrite) as Entity;
-      if (ent == null) return new Dictionary<string, object?> { ["error"] = "not found" };
-      var center = new Autodesk.AutoCAD.Geometry.Point3d(cx, cy, 0);
-      ent.TransformBy(Autodesk.AutoCAD.Geometry.Matrix3d.Scaling(factor, center));
-      return new Dictionary<string, object?> { ["scaled"] = handle, ["factor"] = factor };
+      if (ent == null) return new Dictionary<string, object?> { ["error"] = "not found", ["handle"] = handle };
+      MutationEvidence.TryGetProbePoints(ent, out probes);
+      ent.TransformBy(matrix);
+      return new Dictionary<string, object?> { ["scaled"] = handle, ["factor"] = factor, ["cx"] = cx, ["cy"] = cy };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      return MutationEvidence.VerifyTransform(dict, database, vtx, handle, matrix, probes);
     });
   }
 
@@ -928,21 +1223,22 @@ public static partial class AcadCommands
   {
     var name = PluginRuntime.GetRequiredString(parameters, "layer");
     var colorIndex = PluginRuntime.GetRequiredInt(parameters, "color");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var lt = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
       if (!lt.Has(name)) return new Dictionary<string, object?> { ["error"] = "layer not found: " + name };
       var lr = (LayerTableRecord)transaction.GetObject(lt[name], OpenMode.ForWrite);
       lr.Color = Autodesk.AutoCAD.Colors.Color.FromColorIndex(Autodesk.AutoCAD.Colors.ColorMethod.ByAci, (short)colorIndex);
       return new Dictionary<string, object?> { ["layer"] = name, ["color"] = colorIndex };
-    });
+    }, (database, vtx, raw) => VerifyLayerEvidence(database, vtx, raw, name, r => r.Color.ColorIndex == colorIndex, $"colorIndex={colorIndex}",
+      new Dictionary<string, object?> { ["actualColorIndex"] = colorIndex }));
   }
 
   public static Task<object?> SetLayerLinetypeAsync(JsonObject? parameters)
   {
     var name = PluginRuntime.GetRequiredString(parameters, "layer");
     var linetype = PluginRuntime.GetRequiredString(parameters, "linetype");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var lt = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
       if (!lt.Has(name)) return new Dictionary<string, object?> { ["error"] = "layer not found: " + name };
@@ -951,6 +1247,18 @@ public static partial class AcadCommands
       var lr = (LayerTableRecord)transaction.GetObject(lt[name], OpenMode.ForWrite);
       lr.LinetypeObjectId = linetypeId;
       return new Dictionary<string, object?> { ["layer"] = name, ["linetype"] = linetype };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (dict.ContainsKey("error")) return raw;
+      var lt2 = (LayerTable)vtx.GetObject(database.LayerTableId, OpenMode.ForRead);
+      if (!lt2.Has(name)) return MutationEvidence.Mark(dict, false, "layer vanished after commit");
+      var lr2 = (LayerTableRecord)vtx.GetObject(lt2[name], OpenMode.ForRead);
+      var actual = "";
+      try { actual = ((LinetypeTableRecord)vtx.GetObject(lr2.LinetypeObjectId, OpenMode.ForRead)).Name; } catch { }
+      var ok = string.Equals(actual, linetype, StringComparison.OrdinalIgnoreCase);
+      return MutationEvidence.Mark(dict, ok, ok ? null : "layer linetype is '" + actual + "', expected '" + linetype + "'",
+        new Dictionary<string, object?> { ["actualLinetype"] = actual });
     });
   }
 
@@ -958,14 +1266,15 @@ public static partial class AcadCommands
   {
     var name = PluginRuntime.GetRequiredString(parameters, "layer");
     var lw = PluginRuntime.GetRequiredInt(parameters, "lineweight");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var lt = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
       if (!lt.Has(name)) return new Dictionary<string, object?> { ["error"] = "layer not found: " + name };
       var lr = (LayerTableRecord)transaction.GetObject(lt[name], OpenMode.ForWrite);
       lr.LineWeight = (LineWeight)lw;
       return new Dictionary<string, object?> { ["layer"] = name, ["lineweight"] = lw };
-    });
+    }, (database, vtx, raw) => VerifyLayerEvidence(database, vtx, raw, name, r => (int)r.LineWeight == lw, $"lineweight={lw}",
+      new Dictionary<string, object?> { ["actualLineweight"] = lw }));
   }
 
   public static Task<object?> SetLayerTransparencyAsync(JsonObject? parameters)
@@ -974,14 +1283,15 @@ public static partial class AcadCommands
     // 0-100 百分比: 0=不透明, 100=全透明 → alpha 255-0
     var pct = PluginRuntime.GetRequiredInt(parameters, "transparency");
     var alpha = (byte)(255 - Math.Clamp(pct, 0, 100) * 255 / 100);
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var lt = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
       if (!lt.Has(name)) return new Dictionary<string, object?> { ["error"] = "layer not found: " + name };
       var lr = (LayerTableRecord)transaction.GetObject(lt[name], OpenMode.ForWrite);
       lr.Transparency = new Autodesk.AutoCAD.Colors.Transparency(alpha);
       return new Dictionary<string, object?> { ["layer"] = name, ["transparency"] = pct };
-    });
+    }, (database, vtx, raw) => VerifyLayerEvidence(database, vtx, raw, name, r => Math.Abs(r.Transparency.Alpha - alpha) <= 1, $"transparency={pct}%",
+      new Dictionary<string, object?> { ["actualAlpha"] = (int)alpha }));
   }
 
   public static Task<object?> RenameLayerAsync(JsonObject? parameters)
@@ -1039,7 +1349,7 @@ public static partial class AcadCommands
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
     var distance = PluginRuntime.GetRequiredDouble(parameters, "distance");
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var curve = CivilObjectUtils.GetRequiredObject<Curve>(transaction, id, OpenMode.ForRead);
@@ -1062,6 +1372,37 @@ public static partial class AcadCommands
         newHandles.Add(CivilObjectUtils.GetHandle(created));
       }
       return (object?)new Dictionary<string, object?> { ["offset"] = handle, ["distance"] = distance, ["createdHandles"] = newHandles };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 偏移结果必须在，且与原曲线距离 ≈ |distance|。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, handle, out var origEnt) || origEnt is not Curve orig)
+        return MutationEvidence.Mark(dict, false, "source curve not resolvable after commit");
+      if (dict.TryGetValue("createdHandles", out var chv) && chv is List<string> created && created.Count > 0)
+      {
+        var expected = Math.Abs(distance);
+        var mismatched = new List<string>();
+        var distances = new List<double>();
+        var checkedCount = 0;
+        foreach (var nh in created)
+        {
+          if (!MutationEvidence.TryResolve(database, vtx, nh, out var ne) || ne is not Curve nc) { mismatched.Add(nh + "(missing)"); continue; }
+          checkedCount++;
+          try
+          {
+            var closest = orig.GetClosestPointTo(nc.StartPoint, false);
+            var d = closest.DistanceTo(nc.StartPoint);
+            distances.Add(d);
+            if (!MutationEvidence.Near(d, expected, 1e-3)) mismatched.Add(nh + "(d=" + d.ToString("F4") + ")");
+          }
+          catch { mismatched.Add(nh + "(measure failed)"); }
+        }
+        var verified = mismatched.Count == 0 && checkedCount == created.Count;
+        return MutationEvidence.Mark(dict, verified,
+          verified ? null : "mismatched: " + string.Join(",", mismatched),
+          new Dictionary<string, object?> { ["actualChecked"] = checkedCount, ["actualDistances"] = distances, ["actualMismatched"] = mismatched });
+      }
+      return MutationEvidence.Mark(dict, false, "no offset curve was created");
     });
   }
 
@@ -1070,11 +1411,13 @@ public static partial class AcadCommands
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
     var x = PluginRuntime.GetRequiredDouble(parameters, "x");
     var y = PluginRuntime.GetRequiredDouble(parameters, "y");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double lengthBefore = -1;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var curve = CivilObjectUtils.GetRequiredObject<Curve>(transaction, id, OpenMode.ForRead);
       var breakPoint = new Point3d(x, y, curve.StartPoint.Z);
+      lengthBefore = MutationEvidence.CurveLength(curve);
       var split = curve.GetSplitCurves(new Point3dCollection { breakPoint });
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
       var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
@@ -1093,6 +1436,24 @@ public static partial class AcadCommands
       orig.UpgradeOpen();
       orig.Erase();
       return (object?)new Dictionary<string, object?> { ["break"] = handle, ["at"] = "(" + x + "," + y + ")", ["createdHandles"] = newHandles };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var handles = dict.TryGetValue("createdHandles", out var hv) ? hv as System.Collections.Generic.List<string> : null;
+      if (handles == null || handles.Count == 0) return MutationEvidence.Mark(dict, false, "response carries no created pieces");
+      var total = 0.0;
+      var missing = new List<string>();
+      foreach (var h in handles)
+      {
+        if (!MutationEvidence.TryResolve(database, vtx, h, out var piece) || piece is not Curve pc) { missing.Add(h); continue; }
+        total += MutationEvidence.CurveLength(pc);
+      }
+      var originalGone = MutationEvidence.IsGone(database, vtx, handle);
+      var lengthOk = lengthBefore > 0 && MutationEvidence.Near(total, lengthBefore, 1e-4 * Math.Max(1.0, handles.Count));
+      var ok = missing.Count == 0 && originalGone && lengthOk;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "pieces=" + handles.Count + ", unresolved=" + string.Join(",", missing) + ", totalLength=" + total + " vs before=" + lengthBefore + ", originalGone=" + originalGone,
+        new Dictionary<string, object?> { ["actualPieceCount"] = handles.Count - missing.Count, ["actualTotalLength"] = total, ["lengthBefore"] = lengthBefore, ["actualOriginalGone"] = originalGone });
     });
   }
 
@@ -1102,7 +1463,8 @@ public static partial class AcadCommands
     if (handlesNode == null || handlesNode.Count < 2)
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "JOIN requires at least 2 handles.");
     var handles = handlesNode.Select(n => n?.GetValue<string>() ?? "").Where(h => !string.IsNullOrEmpty(h)).ToList();
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double joinLengthBefore = -1;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var curves = new List<Entity>();
       foreach (var h in handles)
@@ -1113,11 +1475,23 @@ public static partial class AcadCommands
           throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "JOIN only supports curve entities (line/arc/polyline).");
         curves.Add(c);
       }
+      joinLengthBefore = curves.Sum(c => MutationEvidence.CurveLength((Curve)c));
       if (curves.Count < 2)
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "JOIN requires at least 2 valid curve handles.");
       // 直接对数据库实体(ForWrite)执行合并:25.0.58 的 JoinEntities(Entity[]) 原地修改第一个实体并返回被合并索引
       var ents = curves.Cast<Entity>().ToArray();
-      var merged = ents[0].JoinEntities(ents);
+      Autodesk.AutoCAD.Geometry.IntegerCollection? merged;
+      try
+      {
+        merged = ents[0].JoinEntities(ents)!;
+      }
+      catch (Autodesk.AutoCAD.Runtime.Exception ex)
+      {
+        // 2026-12-14: 真实复现（两条端对端共线的直线）——底层 JoinEntities 抛 eInvalidInput，
+        // 原来一路冒到顶层变成 INTERNAL_ERROR，看起来像插件崩了。这里如实说是几何不满足合并条件。
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          "JOIN failed: the curves cannot be merged into the first one (" + ex.Message + "). Check that they share endpoints and form a continuous chain.");
+      }
       if (merged == null || merged.Count == 0)
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "JOIN failed: curves are not connected at endpoints.");
       var mergedSet = new HashSet<int>();
@@ -1135,13 +1509,28 @@ public static partial class AcadCommands
         }
       }
       return (object?)new Dictionary<string, object?> { ["joined"] = string.Join(",", handles), ["handle"] = handles[0], ["erased"] = erased };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var target = dict.TryGetValue("handle", out var hv) ? hv as string : null;
+      if (string.IsNullOrEmpty(target)) return MutationEvidence.Mark(dict, false, "response carries no merged handle");
+      if (!MutationEvidence.TryResolve(database, vtx, target, out var merged) || merged is not Curve mc)
+        return MutationEvidence.Mark(dict, false, "merged curve missing after commit");
+      var erasedList = dict.TryGetValue("erased", out var ev) ? ev as System.Collections.Generic.List<string> : null;
+      var stillThere = new List<string>();
+      if (erasedList != null) foreach (var h in erasedList) if (!MutationEvidence.IsGone(database, vtx, h)) stillThere.Add(h);
+      var lengthOk = joinLengthBefore > 0 && MutationEvidence.Near(MutationEvidence.CurveLength(mc), joinLengthBefore, 1e-4 * Math.Max(1.0, handles.Count));
+      var ok = lengthOk && stillThere.Count == 0;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "mergedLength=" + MutationEvidence.CurveLength(mc) + " vs inputs=" + joinLengthBefore + ", sourcesStillPresent=" + string.Join(",", stillThere),
+        new Dictionary<string, object?> { ["actualLength"] = MutationEvidence.CurveLength(mc), ["lengthBefore"] = joinLengthBefore, ["actualSourcesGone"] = stillThere.Count == 0 });
     });
   }
 
   public static Task<object?> ExplodeEntityAsync(JsonObject? parameters)
   {
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var ent = CivilObjectUtils.GetRequiredObject<Entity>(transaction, id, OpenMode.ForRead);
@@ -1164,6 +1553,10 @@ public static partial class AcadCommands
       orig.UpgradeOpen(); // 2026-08-12 M5: 同事务已 ForRead, 避免双开
       orig.Erase();
       return (object?)new Dictionary<string, object?> { ["exploded"] = handle, ["createdHandles"] = newHandles };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 原图元没了，拆出来的图元都在。
+      return VerifyExplodeEvidence(database, vtx, raw, handle);
     });
   }
 
@@ -1221,23 +1614,28 @@ public static partial class AcadCommands
     var dy = PluginRuntime.GetOptionalDouble(parameters, "dy") ?? 0.0;
     var rows = PluginRuntime.GetOptionalInt(parameters, "rows") ?? 1;
     var cols = PluginRuntime.GetOptionalInt(parameters, "cols") ?? 1;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        Point3d[] arrayProbes = Array.Empty<Point3d>();
+    var arrayPlaced = new List<Dictionary<string, object?>>();
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var ent = CivilObjectUtils.GetRequiredObject<Entity>(transaction, id, OpenMode.ForRead);
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
       var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
 
+      MutationEvidence.TryGetProbePoints(ent, out arrayProbes);
       var newHandles = new List<string>();
       if (type == "polar")
       {
         for (int i = 1; i < count; i++)
         {
           var angle = (Math.PI * 2.0 * i) / count;
+          var placeMatrix = Matrix3d.Rotation(angle, Vector3d.ZAxis, Point3d.Origin);
           var clone = (Entity)ent.Clone();
-          clone.TransformBy(Matrix3d.Rotation(angle, Vector3d.ZAxis, Point3d.Origin));
+          clone.TransformBy(placeMatrix);
           var newId = modelSpace.AppendEntity(clone);
           transaction.AddNewlyCreatedDBObject(clone, true);
+          arrayPlaced.Add(new Dictionary<string, object?> { ["matrix"] = (object?)placeMatrix });
           newHandles.Add(CivilObjectUtils.GetHandle(CivilObjectUtils.GetRequiredObject<Entity>(transaction, newId, OpenMode.ForRead)));
         }
       }
@@ -1248,15 +1646,44 @@ public static partial class AcadCommands
           for (int c = 0; c < cols; c++)
           {
             if (r == 0 && c == 0) continue;
+            var placeMatrix = Matrix3d.Displacement(new Vector3d(dx * c, dy * r, 0));
             var clone = (Entity)ent.Clone();
-            clone.TransformBy(Matrix3d.Displacement(new Vector3d(dx * c, dy * r, 0)));
+            clone.TransformBy(placeMatrix);
             var newId = modelSpace.AppendEntity(clone);
             transaction.AddNewlyCreatedDBObject(clone, true);
+            arrayPlaced.Add(new Dictionary<string, object?> { ["matrix"] = (object?)placeMatrix });
             newHandles.Add(CivilObjectUtils.GetHandle(CivilObjectUtils.GetRequiredObject<Entity>(transaction, newId, OpenMode.ForRead)));
           }
         }
       }
       return (object?)new Dictionary<string, object?> { ["arrayed"] = handle, ["createdHandles"] = newHandles };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (arrayProbes.Length == 0) return MutationEvidence.Mark(dict, false, "no probe points were captured before arraying");
+      var handles = dict.TryGetValue("createdHandles", out var hv) ? hv as System.Collections.Generic.List<string> : null;
+      if (handles == null) return MutationEvidence.Mark(dict, false, "response carries no createdHandles list");
+      var problems = new List<string>();
+      var checkedCount = 0;
+      foreach (var h in handles)
+      {
+        if (!MutationEvidence.TryResolve(database, vtx, h, out var clone) || clone == null) { problems.Add(h + "(missing)"); continue; }
+        if (!MutationEvidence.TryGetProbePoints(clone, out var afterPts)) { problems.Add(h + "(geometry unreadable)"); continue; }
+        if (afterPts.Length != arrayProbes.Length) { problems.Add(h + "(probe count " + afterPts.Length + ")"); continue; }
+        var matched = false;
+        foreach (var place in arrayPlaced)
+        {
+          var matrix = (Autodesk.AutoCAD.Geometry.Matrix3d)place["matrix"]!;
+          var okAll = true;
+          for (var i = 0; i < afterPts.Length; i++)
+            if (!MutationEvidence.NearPoint(arrayProbes[i].TransformBy(matrix), afterPts[i], 1e-4)) { okAll = false; break; }
+          if (okAll) { matched = true; break; }
+        }
+        if (matched) checkedCount++; else problems.Add(h + "(geometry does not match any requested array slot)");
+      }
+      var ok = problems.Count == 0 && checkedCount == handles.Count && handles.Count > 0;
+      return MutationEvidence.Mark(dict, ok, ok ? null : string.Join("; ", problems),
+        new Dictionary<string, object?> { ["actualChecked"] = checkedCount, ["actualCreated"] = handles.Count });
     });
   }
 
@@ -1267,13 +1694,21 @@ public static partial class AcadCommands
     var srcY = PluginRuntime.GetRequiredDouble(parameters, "srcY");
     var dstX = PluginRuntime.GetRequiredDouble(parameters, "dstX");
     var dstY = PluginRuntime.GetRequiredDouble(parameters, "dstY");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    var displacement = new Vector3d(dstX - srcX, dstY - srcY, 0);
+    var matrix = Matrix3d.Displacement(displacement);
+    Point3d[] probes = Array.Empty<Point3d>();
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
-      var id = HandleToObjectId(database, handle);
+      if (!MutationEvidence.TryGetObjectId(database, handle, out var id))
+        return new Dictionary<string, object?> { ["error"] = "not found", ["handle"] = handle };
       var ent = CivilObjectUtils.GetRequiredObject<Entity>(transaction, id, OpenMode.ForWrite);
-      var displacement = new Vector3d(dstX - srcX, dstY - srcY, 0);
-      ent.TransformBy(Matrix3d.Displacement(displacement));
+      MutationEvidence.TryGetProbePoints(ent, out probes);
+      ent.TransformBy(matrix);
       return (object?)new Dictionary<string, object?> { ["aligned"] = handle, ["dx"] = displacement.X, ["dy"] = displacement.Y };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      return MutationEvidence.VerifyTransform(dict, database, vtx, handle, matrix, probes);
     });
   }
 
@@ -1320,51 +1755,56 @@ public static partial class AcadCommands
   public static Task<object?> LayerOffAsync(JsonObject? parameters)
   {
     var layerName = PluginRuntime.GetRequiredString(parameters, "layerName");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var rec = GetLayerRecordForWrite(transaction, database, layerName);
       rec.IsOff = true;
       return (object?)new Dictionary<string, object?> { ["layerOff"] = layerName };
-    });
+    }, (database, vtx, raw) => VerifyLayerEvidence(database, vtx, raw, layerName, r => r.IsOff, "IsOff=true",
+      new Dictionary<string, object?> { ["actualIsOff"] = true }));
   }
 
   public static Task<object?> LayerFreezeAsync(JsonObject? parameters)
   {
     var layerName = PluginRuntime.GetRequiredString(parameters, "layerName");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var rec = GetLayerRecordForWrite(transaction, database, layerName);
       rec.IsFrozen = true;
       return (object?)new Dictionary<string, object?> { ["layerFreeze"] = layerName };
-    });
+    }, (database, vtx, raw) => VerifyLayerEvidence(database, vtx, raw, layerName, r => r.IsFrozen, "IsFrozen=true",
+      new Dictionary<string, object?> { ["actualIsFrozen"] = true }));
   }
 
   public static Task<object?> LayerLockAsync(JsonObject? parameters)
   {
     var layerName = PluginRuntime.GetRequiredString(parameters, "layerName");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var rec = GetLayerRecordForWrite(transaction, database, layerName);
       rec.IsLocked = true;
       return (object?)new Dictionary<string, object?> { ["layerLock"] = layerName };
-    });
+    }, (database, vtx, raw) => VerifyLayerEvidence(database, vtx, raw, layerName, r => r.IsLocked, "IsLocked=true",
+      new Dictionary<string, object?> { ["actualIsLocked"] = true }));
   }
 
   public static Task<object?> LayerUnlockAsync(JsonObject? parameters)
   {
     var layerName = PluginRuntime.GetRequiredString(parameters, "layerName");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var rec = GetLayerRecordForWrite(transaction, database, layerName);
       rec.IsLocked = false;
       return (object?)new Dictionary<string, object?> { ["layerUnlock"] = layerName };
-    });
+    }, (database, vtx, raw) => VerifyLayerEvidence(database, vtx, raw, layerName, r => !r.IsLocked, "IsLocked=false",
+      new Dictionary<string, object?> { ["actualIsLocked"] = false }));
   }
 
   public static Task<object?> LayerIsolateAsync(JsonObject? parameters)
   {
     var handles = PluginRuntime.GetParameter(parameters, "handles") as JsonArray;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        var isolateKept = new List<string>();
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       // 收集需要保留的图层名(选中图元所在图层)
       var keepLayers = new HashSet<string>();
@@ -1395,7 +1835,31 @@ public static partial class AcadCommands
         }
       }
 
-      return (object?)new Dictionary<string, object?> { ["layerIsolate"] = "done", ["turnedOff"] = turnedOff };
+      isolateKept = keepLayers.ToList();
+      return (object?)new Dictionary<string, object?> { ["layerIsolate"] = "done", ["turnedOff"] = turnedOff, ["kept"] = isolateKept };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var lt = (LayerTable)vtx.GetObject(database.LayerTableId, OpenMode.ForRead);
+      var stillOn = new List<string>();
+      var turnedOffList = dict.TryGetValue("turnedOff", out var tov) ? tov as System.Collections.Generic.List<string> : null;
+      var offCount = 0;
+      foreach (ObjectId lid in lt)
+      {
+        var rec = (LayerTableRecord)vtx.GetObject(lid, OpenMode.ForRead);
+        if (!rec.IsOff) continue;
+        offCount++;
+        if (turnedOffList != null && !turnedOffList.Contains(rec.Name) && !isolateKept.Contains(rec.Name)) stillOn.Add(rec.Name);
+      }
+      var keptStillVisible = true;
+      foreach (var kn in isolateKept)
+      {
+        if (lt.Has(kn)) { var kr = (LayerTableRecord)vtx.GetObject(lt[kn], OpenMode.ForRead); if (kr.IsOff) keptStillVisible = false; }
+      }
+      var ok = (turnedOffList == null || turnedOffList.Count == 0 ? true : offCount > 0) && keptStillVisible;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "off layers=" + offCount + ", keptStillVisible=" + keptStillVisible + (stillOn.Count > 0 ? ", unexpected off: " + string.Join(",", stillOn) : ""),
+        new Dictionary<string, object?> { ["actualOffLayerCount"] = offCount, ["actualKeptStillOn"] = keptStillVisible });
     });
   }
 
@@ -1403,7 +1867,7 @@ public static partial class AcadCommands
   {
     var sourceHandle = PluginRuntime.GetRequiredString(parameters, "sourceHandle");
     var targetHandle = PluginRuntime.GetRequiredString(parameters, "targetHandle");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var sourceId = HandleToObjectId(database, sourceHandle);
       var targetId = HandleToObjectId(database, targetHandle);
@@ -1411,6 +1875,16 @@ public static partial class AcadCommands
       var target = CivilObjectUtils.GetRequiredObject<Entity>(transaction, targetId, OpenMode.ForWrite);
       target.Layer = source.Layer;
       return (object?)new Dictionary<string, object?> { ["layerMatch"] = targetHandle, ["layer"] = source.Layer };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 目标图元的图层名真等于源图元。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var wanted = dict.TryGetValue("layer", out var lv) ? lv as string : null;
+      if (!MutationEvidence.TryResolve(database, vtx, targetHandle, out var targetEnt) || targetEnt == null)
+        return MutationEvidence.Mark(dict, false, "target entity not found after commit");
+      var ok = !string.IsNullOrEmpty(wanted) && string.Equals(targetEnt.Layer, wanted, StringComparison.OrdinalIgnoreCase);
+      return MutationEvidence.Mark(dict, ok, ok ? null : $"target layer is '{targetEnt.Layer}', expected '{wanted}'",
+        new Dictionary<string, object?> { ["actualLayer"] = targetEnt.Layer });
     });
   }
 
@@ -1422,7 +1896,8 @@ public static partial class AcadCommands
     var handles = PluginRuntime.GetParameter(parameters, "handles") as JsonArray;
     var x = PluginRuntime.GetOptionalDouble(parameters, "x") ?? 0;
     var y = PluginRuntime.GetOptionalDouble(parameters, "y") ?? 0;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        var addedCount = 0;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForWrite);
       if (blockTable.Has(name))
@@ -1454,7 +1929,23 @@ public static partial class AcadCommands
         }
       }
       var created = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, btrId, OpenMode.ForRead);
+      addedCount = added.Count;
       return (object?)new Dictionary<string, object?> { ["block"] = name, ["handle"] = CivilObjectUtils.GetHandle(created), ["entities"] = added };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var bt = (BlockTable)vtx.GetObject(database.BlockTableId, OpenMode.ForRead);
+      if (!bt.Has(name)) return MutationEvidence.Mark(dict, false, "block definition is not in the block table after commit");
+      var btr = (BlockTableRecord)vtx.GetObject(bt[name], OpenMode.ForRead);
+      var entityCount = 0;
+      foreach (ObjectId oid in btr) entityCount++;
+      var originOk = MutationEvidence.NearPoint(btr.Origin, new Point3d(x, y, 0), 1e-4);
+      var sourcesGone = true;
+      if (handles != null) foreach (var n in handles) { var h = n?.GetValue<string>(); if (!string.IsNullOrEmpty(h) && !MutationEvidence.IsGone(database, vtx, h)) sourcesGone = false; }
+      var ok = entityCount == addedCount && originOk && sourcesGone;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "entities in block=" + entityCount + " expected " + addedCount + ", originOk=" + originOk + ", sourcesGone=" + sourcesGone,
+        new Dictionary<string, object?> { ["actualEntityCount"] = entityCount, ["actualOrigin"] = new[] { btr.Origin.X, btr.Origin.Y, btr.Origin.Z }, ["actualSourcesGone"] = sourcesGone });
     });
   }
 
@@ -1466,7 +1957,7 @@ public static partial class AcadCommands
     var scale = PluginRuntime.GetOptionalDouble(parameters, "scale") ?? 1.0;
     var rotation = PluginRuntime.GetOptionalDouble(parameters, "rotation") ?? 0.0;
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
       if (!blockTable.Has(blockName))
@@ -1482,13 +1973,31 @@ public static partial class AcadCommands
       transaction.AddNewlyCreatedDBObject(br, true);
       var created = CivilObjectUtils.GetRequiredObject<BlockReference>(transaction, newId, OpenMode.ForRead);
       return (object?)new Dictionary<string, object?> { ["insert"] = blockName, ["handle"] = CivilObjectUtils.GetHandle(created) };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 块参照真的在、块名对得上、插入点对得上。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var handle = dict.TryGetValue("handle", out var hv) ? hv as string : null;
+      if (!MutationEvidence.TryResolve(database, vtx, handle, out var ent) || ent is not BlockReference br)
+        return MutationEvidence.Mark(dict, false, "block reference not found after commit");
+      var nameOk = string.Equals(CivilObjectUtils.GetName(vtx.GetObject(br.BlockTableRecord, OpenMode.ForRead)) ?? "", blockName, StringComparison.OrdinalIgnoreCase);
+      var posOk = MutationEvidence.NearPoint(br.Position, new Point3d(x, y, 0), 1e-4);
+      var scaleOk = MutationEvidence.Near(br.ScaleFactors.X, scale, 1e-4);
+      var ok = nameOk && posOk && scaleOk;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : $"nameOk={nameOk}, posOk={posOk}, scaleOk={scaleOk}",
+        new Dictionary<string, object?>
+        {
+          ["actualPosition"] = new[] { br.Position.X, br.Position.Y, br.Position.Z },
+          ["actualScale"] = br.ScaleFactors.X,
+        });
     });
   }
 
   public static Task<object?> ExplodeBlockAsync(JsonObject? parameters)
   {
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var ent = CivilObjectUtils.GetRequiredObject<Entity>(transaction, id, OpenMode.ForRead);
@@ -1510,6 +2019,10 @@ public static partial class AcadCommands
       orig.UpgradeOpen(); // 2026-08-12 M5: 同事务已 ForRead, 避免双开
       orig.Erase();
       return (object?)new Dictionary<string, object?> { ["explodedBlock"] = handle, ["createdHandles"] = newHandles };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 原块参照没了，拆出来的图元都在。
+      return VerifyExplodeEvidence(database, vtx, raw, handle);
     });
   }
 
@@ -1527,7 +2040,22 @@ public static partial class AcadCommands
       using var wblockDb = new Database(true, true);
       database.Wblock(wblockDb, new ObjectIdCollection { id }, new Point3d(0, 0, 0), DuplicateRecordCloning.Replace);
       wblockDb.SaveAs(filePath, DwgVersion.Current);
-      return (object?)new Dictionary<string, object?> { ["wblock"] = filePath, ["saved"] = true };
+      // 2026-12-12 P1: 回读文件本体 —— 写块（WBLOCK）必须真的落盘。
+      var result = (Dictionary<string, object?>)new Dictionary<string, object?> { ["wblock"] = filePath, ["saved"] = true };
+      try
+      {
+        var fi = new System.IO.FileInfo(filePath);
+        result["verified"] = fi.Exists && fi.Length > 0;
+        result["fileBytes"] = fi.Exists ? fi.Length : 0;
+        if (!fi.Exists) result["verificationDetail"] = "wblock file was not found on disk: " + filePath;
+        else if (fi.Length == 0) result["verificationDetail"] = "wblock file exists but is empty: " + filePath;
+      }
+      catch (System.Exception vex)
+      {
+        result["verified"] = false;
+        result["verificationDetail"] = "file check failed: " + vex.GetType().Name;
+      }
+      return (object?)result;
     });
   }
 
@@ -1539,7 +2067,8 @@ public static partial class AcadCommands
     var x2 = PluginRuntime.GetRequiredDouble(parameters, "x2"); var y2 = PluginRuntime.GetRequiredDouble(parameters, "y2");
     var dimX = PluginRuntime.GetRequiredDouble(parameters, "dimX"); var dimY = PluginRuntime.GetRequiredDouble(parameters, "dimY");
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        var dimHandle = "";
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
       var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
@@ -1551,7 +2080,21 @@ public static partial class AcadCommands
       var id = modelSpace.AppendEntity(dim);
       transaction.AddNewlyCreatedDBObject(dim, true);
       var created = CivilObjectUtils.GetRequiredObject<AlignedDimension>(transaction, id, OpenMode.ForRead);
-      return (object?)new Dictionary<string, object?> { ["dimLinear"] = CivilObjectUtils.GetHandle(created) };
+      dimHandle = CivilObjectUtils.GetHandle(created);
+      return (object?)new Dictionary<string, object?> { ["dimLinear"] = dimHandle, ["measurement"] = created.Measurement };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, dimHandle, out var ent) || ent is not AlignedDimension dim)
+        return MutationEvidence.Mark(dict, false, "dimension entity missing after commit");
+      var expected = System.Math.Sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+      var problems = new List<string>();
+      if (!MutationEvidence.Near(dim.Measurement, expected, 1e-4)) problems.Add("measurement=" + dim.Measurement + " expected " + expected);
+      if (!MutationEvidence.NearPoint(dim.XLine1Point, new Point3d(x1, y1, 0), 1e-4)) problems.Add("XLine1Point=" + dim.XLine1Point);
+      if (!MutationEvidence.NearPoint(dim.XLine2Point, new Point3d(x2, y2, 0), 1e-4)) problems.Add("XLine2Point=" + dim.XLine2Point);
+      var ok = problems.Count == 0;
+      return MutationEvidence.Mark(dict, ok, ok ? null : string.Join("; ", problems),
+        new Dictionary<string, object?> { ["actualMeasurement"] = dim.Measurement, ["expectedMeasurement"] = expected });
     });
   }
 
@@ -1561,7 +2104,7 @@ public static partial class AcadCommands
     var x2 = PluginRuntime.GetRequiredDouble(parameters, "x2"); var y2 = PluginRuntime.GetRequiredDouble(parameters, "y2");
     var dimX = PluginRuntime.GetRequiredDouble(parameters, "dimX"); var dimY = PluginRuntime.GetRequiredDouble(parameters, "dimY");
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
       var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
@@ -1574,6 +2117,19 @@ public static partial class AcadCommands
       transaction.AddNewlyCreatedDBObject(dim, true);
       var created = CivilObjectUtils.GetRequiredObject<AlignedDimension>(transaction, id, OpenMode.ForRead);
       return (object?)new Dictionary<string, object?> { ["dimAligned"] = CivilObjectUtils.GetHandle(created) };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 标注实测值 = 两点距离，且起点对得上。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var handle = dict.TryGetValue("dimAligned", out var hv) ? hv as string : null;
+      if (!MutationEvidence.TryResolve(database, vtx, handle, out var ent) || ent is not AlignedDimension dim)
+        return MutationEvidence.Mark(dict, false, "aligned dimension not found after commit");
+      var expected = new Point3d(x1, y1, 0).DistanceTo(new Point3d(x2, y2, 0));
+      var startOk = MutationEvidence.NearPoint(dim.XLine1Point, new Point3d(x1, y1, 0), 1e-4);
+      var ok = startOk && MutationEvidence.Near(dim.Measurement, expected, 1e-3);
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : $"measurement={dim.Measurement:F4}, expected={expected:F4}, startOk={startOk}",
+        new Dictionary<string, object?> { ["actualMeasurement"] = dim.Measurement, ["expectedMeasurement"] = expected });
     });
   }
 
@@ -1585,7 +2141,7 @@ public static partial class AcadCommands
     var dimX = PluginRuntime.GetOptionalDouble(parameters, "dimX");
     var dimY = PluginRuntime.GetOptionalDouble(parameters, "dimY");
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var circle = CivilObjectUtils.GetRequiredObject<Circle>(transaction, id, OpenMode.ForRead);
@@ -1607,6 +2163,18 @@ public static partial class AcadCommands
       transaction.AddNewlyCreatedDBObject(dim, true);
       var created = CivilObjectUtils.GetRequiredObject<RadialDimension>(transaction, newId, OpenMode.ForRead);
       return (object?)new Dictionary<string, object?> { ["dimRadius"] = CivilObjectUtils.GetHandle(created), ["measurement"] = created.Measurement, ["radius"] = circle.Radius };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 标注实测值必须等于该圆的真实半径（P28 那条 1500 事故的副产物）。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var handle = dict.TryGetValue("dimRadius", out var hv) ? hv as string : null;
+      if (!MutationEvidence.TryResolve(database, vtx, handle, out var ent) || ent is not RadialDimension dim)
+        return MutationEvidence.Mark(dict, false, "radial dimension not found after commit");
+      var radius = dict.TryGetValue("radius", out var rv) && rv is double rd ? rd : double.NaN;
+      var ok2 = MutationEvidence.Near(dim.Measurement, radius, 1e-3);
+      return MutationEvidence.Mark(dict, ok2,
+        ok2 ? null : ("measurement=" + dim.Measurement.ToString("F4") + ", radius=" + radius.ToString("F4")),
+        new Dictionary<string, object?> { ["actualMeasurement"] = dim.Measurement });
     });
   }
 
@@ -1617,7 +2185,7 @@ public static partial class AcadCommands
     var dimX = PluginRuntime.GetOptionalDouble(parameters, "dimX");
     var dimY = PluginRuntime.GetOptionalDouble(parameters, "dimY");
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var circle = CivilObjectUtils.GetRequiredObject<Circle>(transaction, id, OpenMode.ForRead);
@@ -1638,6 +2206,18 @@ public static partial class AcadCommands
       transaction.AddNewlyCreatedDBObject(dim, true);
       var created = CivilObjectUtils.GetRequiredObject<DiametricDimension>(transaction, newId, OpenMode.ForRead);
       return (object?)new Dictionary<string, object?> { ["dimDiameter"] = CivilObjectUtils.GetHandle(created), ["measurement"] = created.Measurement, ["diameter"] = circle.Radius * 2 };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 直径标注实测值必须等于 2×半径。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var handle2 = dict.TryGetValue("dimDiameter", out var hv) ? hv as string : null;
+      if (!MutationEvidence.TryResolve(database, vtx, handle2, out var ent) || ent is not DiametricDimension dim2)
+        return MutationEvidence.Mark(dict, false, "diametric dimension not found after commit");
+      var diameter = dict.TryGetValue("diameter", out var dv) && dv is double d ? d : double.NaN;
+      var ok = MutationEvidence.Near(dim2.Measurement, diameter, 1e-3);
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : ("measurement=" + dim2.Measurement.ToString("F4") + ", diameter=" + diameter.ToString("F4")),
+        new Dictionary<string, object?> { ["actualMeasurement"] = dim2.Measurement });
     });
   }
 
@@ -1830,11 +2410,13 @@ public static partial class AcadCommands
     var y = PluginRuntime.GetRequiredDouble(parameters, "y");
     var scale = PluginRuntime.GetOptionalDouble(parameters, "scale") ?? 1.0;
     var rotation = PluginRuntime.GetOptionalDouble(parameters, "rotation") ?? 0.0;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    // 2026-12-15：提交后回读 —— 引用块必须是外部参照、名字/位置/比例/旋转对得上
+    var blockName = Path.GetFileNameWithoutExtension(filePath);
+    var xrefHandle = "";
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       if (!File.Exists(filePath))
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "File not found: " + filePath);
-      var blockName = Path.GetFileNameWithoutExtension(filePath);
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForWrite);
       ObjectId xrefId;
       if (blockTable.Has(blockName))
@@ -1848,7 +2430,30 @@ public static partial class AcadCommands
       var newId = modelSpace.AppendEntity(br);
       transaction.AddNewlyCreatedDBObject(br, true);
       var created = CivilObjectUtils.GetRequiredObject<BlockReference>(transaction, newId, OpenMode.ForRead);
-      return (object?)new Dictionary<string, object?> { ["xref"] = filePath, ["handle"] = CivilObjectUtils.GetHandle(created) };
+      xrefHandle = CivilObjectUtils.GetHandle(created);
+      return (object?)new Dictionary<string, object?> { ["xref"] = filePath, ["handle"] = xrefHandle };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, xrefHandle, out var ent) || ent is not BlockReference actual)
+        return MutationEvidence.Mark(dict, false, "xref block reference " + xrefHandle + " not found after commit");
+      var btr = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(vtx, actual.BlockTableRecord, OpenMode.ForRead);
+      var isXref = btr.IsFromExternalReference;
+      var nameOk = string.Equals(btr.Name, blockName, StringComparison.OrdinalIgnoreCase);
+      var posOk = MutationEvidence.NearPoint(actual.Position, new Point3d(x, y, 0), 1e-4);
+      var sf = actual.ScaleFactors;
+      var scaleOk = Math.Abs(sf.X - scale) < 1e-6 && Math.Abs(sf.Y - scale) < 1e-6 && Math.Abs(sf.Z - scale) < 1e-6;
+      var rotOk = Math.Abs(actual.Rotation - rotation) < 1e-6;
+      var ok = isXref && nameOk && posOk && scaleOk && rotOk;
+      return MutationEvidence.Mark(dict, ok, ok ? null : "isXref=" + isXref + ", nameOk=" + nameOk + ", posOk=" + posOk + ", scaleOk=" + scaleOk + ", rotOk=" + rotOk,
+        new Dictionary<string, object?>
+        {
+          ["actualIsXref"] = isXref,
+          ["actualXrefName"] = btr.Name,
+          ["actualPosition"] = new[] { actual.Position.X, actual.Position.Y, actual.Position.Z },
+          ["actualScale"] = new[] { sf.X, sf.Y, sf.Z },
+          ["actualRotation"] = actual.Rotation,
+        });
     });
   }
 
@@ -1975,6 +2580,78 @@ public static partial class AcadCommands
 
   // ========== Phase 7A: 3D 实体创建(API 版,2026-07-31 新增) ==========
 
+  // 2026-12-12 P1: 实体创建后的回读 —— 尺寸/位置对得上才算建成（以前只回一个 handle）。
+  private static object? VerifySolidEvidence(Database database, Transaction vtx, object? raw, string kind,
+    double expectedSizeX, double expectedSizeY, double expectedSizeZ, Point3d expectedMin)
+  {
+    if (raw is not Dictionary<string, object?> dict) return raw;
+    var handle = dict.TryGetValue("handle", out var h) ? h as string : null;
+    if (!MutationEvidence.TryResolve(database, vtx, handle, out var ent) || ent is not Solid3d)
+      return MutationEvidence.Mark(dict, false, kind + " not found after commit (handle=" + (handle ?? "?") + ")");
+    Autodesk.AutoCAD.DatabaseServices.Extents3d e;
+    try { e = ent.GeometricExtents; }
+    catch (System.Exception vex) { return MutationEvidence.Mark(dict, false, "extents unavailable: " + vex.GetType().Name); }
+    var sx = e.MaxPoint.X - e.MinPoint.X;
+    var sy = e.MaxPoint.Y - e.MinPoint.Y;
+    var sz = e.MaxPoint.Z - e.MinPoint.Z;
+    var sizeOk = MutationEvidence.Near(sx, expectedSizeX, 1e-3)
+              && MutationEvidence.Near(sy, expectedSizeY, 1e-3)
+              && MutationEvidence.Near(sz, expectedSizeZ, 1e-3);
+    var posOk = MutationEvidence.NearPoint(e.MinPoint, expectedMin, 1e-3);
+    var ok = sizeOk && posOk;
+    return MutationEvidence.Mark(dict, ok,
+      ok ? null : $"size actual=({sx:F3},{sy:F3},{sz:F3}) expected=({expectedSizeX:F3},{expectedSizeY:F3},{expectedSizeZ:F3}); min={e.MinPoint}",
+      new Dictionary<string, object?>
+      {
+        ["actualSize"] = new[] { sx, sy, sz },
+        ["actualMin"] = new[] { e.MinPoint.X, e.MinPoint.Y, e.MinPoint.Z },
+      });
+  }
+
+  // 2026-12-12 P1: 拆解类写操作的回读 —— 原对象消失 + 拆出的图元全部可解析。
+  private static object? VerifyExplodeEvidence(Database database, Transaction vtx, object? raw, string originalHandle)
+  {
+    if (raw is not Dictionary<string, object?> dict) return raw;
+    var originalGone = MutationEvidence.IsGone(database, vtx, originalHandle);
+    var created = dict.TryGetValue("createdHandles", out var cv) && cv is List<string> list ? list : new List<string>();
+    var resolved = 0;
+    var missing = new List<string>();
+    foreach (var h in created)
+    {
+      if (MutationEvidence.TryResolve(database, vtx, h, out _)) resolved++;
+      else missing.Add(h);
+    }
+    var ok = originalGone && created.Count > 0 && missing.Count == 0;
+    return MutationEvidence.Mark(dict, ok,
+      ok ? null : $"originalGone={originalGone}, created={created.Count}, resolved={resolved}",
+      new Dictionary<string, object?>
+      {
+        ["actualOriginalGone"] = originalGone,
+        ["actualCreatedCount"] = created.Count,
+        ["actualResolvedCount"] = resolved,
+      });
+  }
+
+  // 2026-12-12 P1: 图层属性写操作的回读（以前只回一个 {layerOff: name}，不证明真关掉了）。
+  private static object? VerifyLayerEvidence(Database database, Transaction vtx, object? raw, string layerName,
+    Func<LayerTableRecord, bool> predicate, string expectation, IDictionary<string, object?> actual)
+  {
+    if (raw is not Dictionary<string, object?> dict) return raw;
+    if (dict.ContainsKey("error")) return raw;   // 图层/线型不存在，本来就不需验证
+    LayerTableRecord? rec = null;
+    try
+    {
+      var lt = (LayerTable)vtx.GetObject(database.LayerTableId, OpenMode.ForRead);
+      if (lt.Has(layerName)) rec = (LayerTableRecord)vtx.GetObject(lt[layerName], OpenMode.ForRead);
+    }
+    catch { rec = null; }
+    if (rec == null) return MutationEvidence.Mark(dict, false, "layer '" + layerName + "' not found after commit");
+    bool ok;
+    try { ok = predicate(rec); }
+    catch (System.Exception vex) { return MutationEvidence.Mark(dict, false, "read-back failed: " + vex.GetType().Name); }
+    return MutationEvidence.Mark(dict, ok, ok ? null : $"layer '{layerName}' does not match {expectation} after commit", actual);
+  }
+
   // 通用:把 Solid3d 追加到模型空间
   private static Dictionary<string, object?> AppendSolid(Transaction transaction, Database database, Solid3d solid, string? layerName)
   {
@@ -2006,13 +2683,13 @@ public static partial class AcadCommands
     var width = PluginRuntime.GetRequiredDouble(parameters, "width");
     var height = PluginRuntime.GetRequiredDouble(parameters, "height");
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       using var solid = new Solid3d();
       solid.CreateBox(length, width, height);
       solid.TransformBy(Matrix3d.Displacement(new Vector3d(x, y, z)));
       return AppendSolid(transaction, database, solid, layerName);
-    });
+    }, (database, vtx, raw) => VerifySolidEvidence(database, vtx, raw, "box", length, width, height, new Point3d(x - length / 2, y - width / 2, z - height / 2)));
   }
 
   public static Task<object?> CreateCylinderAsync(JsonObject? parameters)
@@ -2023,13 +2700,13 @@ public static partial class AcadCommands
     var radius = PluginRuntime.GetRequiredDouble(parameters, "radius");
     var height = PluginRuntime.GetRequiredDouble(parameters, "height");
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       using var solid = new Solid3d();
       solid.CreateFrustum(height, radius, radius, radius);
       solid.TransformBy(Matrix3d.Displacement(new Vector3d(x, y, z)));
       return AppendSolid(transaction, database, solid, layerName);
-    });
+    }, (database, vtx, raw) => VerifySolidEvidence(database, vtx, raw, "cylinder", radius * 2, radius * 2, height, new Point3d(x - radius, y - radius, z - height / 2)));
   }
 
   public static Task<object?> CreateSphereAsync(JsonObject? parameters)
@@ -2039,13 +2716,13 @@ public static partial class AcadCommands
     var z = PluginRuntime.GetOptionalDouble(parameters, "z") ?? 0.0;
     var radius = PluginRuntime.GetRequiredDouble(parameters, "radius");
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       using var solid = new Solid3d();
       solid.CreateSphere(radius);
       solid.TransformBy(Matrix3d.Displacement(new Vector3d(x, y, z)));
       return AppendSolid(transaction, database, solid, layerName);
-    });
+    }, (database, vtx, raw) => VerifySolidEvidence(database, vtx, raw, "sphere", radius * 2, radius * 2, radius * 2, new Point3d(x - radius, y - radius, z - radius)));
   }
 
   public static Task<object?> CreateConeAsync(JsonObject? parameters)
@@ -2056,13 +2733,13 @@ public static partial class AcadCommands
     var radius = PluginRuntime.GetRequiredDouble(parameters, "radius");
     var height = PluginRuntime.GetRequiredDouble(parameters, "height");
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       using var solid = new Solid3d();
       solid.CreateFrustum(height, radius, radius, 0.0);
       solid.TransformBy(Matrix3d.Displacement(new Vector3d(x, y, z)));
       return AppendSolid(transaction, database, solid, layerName);
-    });
+    }, (database, vtx, raw) => VerifySolidEvidence(database, vtx, raw, "cone", radius * 2, radius * 2, height, new Point3d(x - radius, y - radius, z - height / 2)));
   }
 
   public static Task<object?> CreateWedgeAsync(JsonObject? parameters)
@@ -2074,13 +2751,13 @@ public static partial class AcadCommands
     var width = PluginRuntime.GetRequiredDouble(parameters, "width");
     var height = PluginRuntime.GetRequiredDouble(parameters, "height");
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       using var solid = new Solid3d();
       solid.CreateWedge(length, width, height);
       solid.TransformBy(Matrix3d.Displacement(new Vector3d(x, y, z)));
       return AppendSolid(transaction, database, solid, layerName);
-    });
+    }, (database, vtx, raw) => VerifySolidEvidence(database, vtx, raw, "wedge", length, width, height, new Point3d(x - length / 2, y - width / 2, z - height / 2)));
   }
 
   public static Task<object?> CreateTorusAsync(JsonObject? parameters)
@@ -2091,13 +2768,15 @@ public static partial class AcadCommands
     var majorRadius = PluginRuntime.GetRequiredDouble(parameters, "majorRadius");
     var minorRadius = PluginRuntime.GetRequiredDouble(parameters, "minorRadius");
     var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       using var solid = new Solid3d();
       solid.CreateTorus(majorRadius, minorRadius);
       solid.TransformBy(Matrix3d.Displacement(new Vector3d(x, y, z)));
       return AppendSolid(transaction, database, solid, layerName);
-    });
+    }, (database, vtx, raw) => VerifySolidEvidence(database, vtx, raw, "torus",
+      (majorRadius + minorRadius) * 2, (majorRadius + minorRadius) * 2, minorRadius * 2,
+      new Point3d(x - majorRadius - minorRadius, y - majorRadius - minorRadius, z - minorRadius)));
   }
 
 // ========== Phase 7: 3D 建模 ==========
@@ -2126,11 +2805,13 @@ public static partial class AcadCommands
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
     var height = PluginRuntime.GetRequiredDouble(parameters, "height");
     var taperAngle = PluginRuntime.GetOptionalDouble(parameters, "taperAngle") ?? 0.0;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double profileArea = -1;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var ent = CivilObjectUtils.GetRequiredObject<Entity>(transaction, id, OpenMode.ForRead);
       using var reg = CreateRegionFromEntity(ent);
+      if (reg != null) profileArea = reg.Area;
       if (reg == null)
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "EXTRUDE requires a closed curve (polyline/circle/ellipse).");
       using var solid = new Solid3d();
@@ -2141,6 +2822,19 @@ public static partial class AcadCommands
       orig.UpgradeOpen(); // 2026-08-12 M5: 同事务已 ForRead, 避免双开
       orig.Erase();
       return (object?)new Dictionary<string, object?> { ["extrude"] = handle, ["height"] = height, ["solidHandle"] = result["handle"] };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var solidHandle = dict.TryGetValue("solidHandle", out var sh) ? sh as string : null;
+      if (string.IsNullOrEmpty(solidHandle)) return MutationEvidence.Mark(dict, false, "response carries no solid handle");
+      var expected = taperAngle == 0 ? profileArea * height : -1;
+      var marked = expected > 0
+        ? MutationEvidence.MarkSolidVolume(dict, database, vtx, solidHandle, expected, "extrude")
+        : MutationEvidence.MarkSolidVolumeBetween(dict, database, vtx, solidHandle, 0.0, 1e12, "extrude");
+      var originalGone = MutationEvidence.IsGone(database, vtx, handle);
+      if (marked.TryGetValue("verified", out var v) && v is bool bv && bv && !originalGone)
+        return MutationEvidence.Mark(marked, false, "solid is correct but the source profile was not consumed (EXTRUDE deletes it by default)");
+      return marked;
     });
   }
 
@@ -2154,11 +2848,29 @@ public static partial class AcadCommands
     var axisZ1 = PluginRuntime.GetOptionalDouble(parameters, "axisZ1") ?? 0;
     var axisZ2 = PluginRuntime.GetOptionalDouble(parameters, "axisZ2") ?? 0;
     var angle = PluginRuntime.GetRequiredDouble(parameters, "angle");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double revolveArea = -1;
+    double axisMinDist = -1;
+    double axisMaxDist = -1;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var ent = CivilObjectUtils.GetRequiredObject<Entity>(transaction, id, OpenMode.ForRead);
       using var reg = CreateRegionFromEntity(ent);
+      if (reg != null)
+      {
+        revolveArea = reg.Area;
+        var box = reg.GeometricExtents;
+        axisMinDist = double.MaxValue;
+        axisMaxDist = 0;
+        foreach (var sx in new[] { box.MinPoint.X, box.MaxPoint.X })
+          foreach (var sy in new[] { box.MinPoint.Y, box.MaxPoint.Y })
+            foreach (var sz in new[] { box.MinPoint.Z, box.MaxPoint.Z })
+            {
+              var d = MutationEvidence.DistanceToAxis(new Point3d(sx, sy, sz), new Point3d(axisX1, axisY1, axisZ1), new Vector3d(axisX2 - axisX1, axisY2 - axisY1, axisZ2 - axisZ1));
+              if (d < axisMinDist) axisMinDist = d;
+              if (d > axisMaxDist) axisMaxDist = d;
+            }
+      }
       if (reg == null)
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "REVOLVE requires a closed curve (polyline/circle/ellipse).");
       var axisPt = new Point3d(axisX1, axisY1, axisZ1);
@@ -2183,6 +2895,16 @@ public static partial class AcadCommands
       orig.UpgradeOpen(); // 2026-08-12 M5: 同事务已 ForRead, 避免双开
       orig.Erase();
       return (object?)new Dictionary<string, object?> { ["revolve"] = handle, ["solidHandle"] = result["handle"] };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var solidHandle = dict.TryGetValue("solidHandle", out var sh) ? sh as string : null;
+      if (string.IsNullOrEmpty(solidHandle)) return MutationEvidence.Mark(dict, false, "response carries no solid handle");
+      if (revolveArea <= 0 || axisMaxDist <= 0) return MutationEvidence.Mark(dict, false, "could not measure the profile, so the revolve cannot be verified");
+      var sweep = System.Math.Abs(angle) * System.Math.PI / 180.0;
+      var lower = axisMinDist * sweep * revolveArea * 0.999;
+      var upper = axisMaxDist * sweep * revolveArea * 1.001;
+      return MutationEvidence.MarkSolidVolumeBetween(dict, database, vtx, solidHandle, lower, upper, "revolve");
     });
   }
 
@@ -2194,6 +2916,7 @@ public static partial class AcadCommands
     //       ruled?/closed?/draftStart?/draftEnd?(度)/thickness?=1/bothSides?=false
     // 2026-08-11 实测结论：Solid3d.CreateLoftedSolid 在 25.0.58 托管包装内部 NRE（Circle/Region/LoftProfile 三种传法全崩）
     //   → 改用 LoftedSurface.CreateLoftedSurface（放样曲面，真 API）+ Surface.Thicken（加厚成实体，已验证）
+    // 2026-12-15：提交后回读 —— 实体体积必须 > 0，剖面按 keepProfiles 验证已消耗/仍存在
     var crossArr = PluginRuntime.GetParameter(parameters, "crossSections") as JsonArray;
     if (crossArr == null || crossArr.Count < 2)
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "LOFT requires crossSections array with at least 2 closed curves (polyline/circle/ellipse).");
@@ -2207,7 +2930,7 @@ public static partial class AcadCommands
     var thickness = PluginRuntime.GetOptionalDouble(parameters, "thickness") ?? 1.0;
     var bothSides = PluginRuntime.GetOptionalBool(parameters, "bothSides") ?? false;
     if (thickness <= 0) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "thickness must be > 0.");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var sections = new Entity[crossArr.Count];
       for (int i = 0; i < crossArr.Count; i++)
@@ -2261,6 +2984,30 @@ public static partial class AcadCommands
         }
       }
       return (object?)new Dictionary<string, object?> { ["loft"] = "done", ["solidHandle"] = result["handle"] };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var solidHandle = dict.TryGetValue("solidHandle", out var sh) ? sh?.ToString() : null;
+      if (!MutationEvidence.TryGetSolidInfo(database, vtx, solidHandle, out var volume, out var box))
+        return MutationEvidence.Mark(dict, false, "lofted solid " + (solidHandle ?? "?") + " is unreadable after commit");
+      var checkedProfiles = 0; var profilesMismatched = 0;
+      foreach (var n in crossArr)
+      {
+        var h = PluginRuntime.JsonNodeToString(n);
+        if (string.IsNullOrEmpty(h)) continue;
+        checkedProfiles++;
+        var gone = MutationEvidence.IsGone(database, vtx, h);
+        if (keepProfiles ? gone : !gone) profilesMismatched++;
+      }
+      var ok = volume > 0 && profilesMismatched == 0 && checkedProfiles > 0;
+      return MutationEvidence.Mark(dict, ok, ok ? null : "loft volume=" + volume.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + ", profilesMismatched=" + profilesMismatched,
+        new Dictionary<string, object?>
+        {
+          ["actualVolume"] = volume,
+          ["actualProfilesChecked"] = checkedProfiles,
+          ["actualProfilesMismatched"] = profilesMismatched,
+          ["actualBoundingBox"] = new[] { box.MinPoint.X, box.MinPoint.Y, box.MinPoint.Z, box.MaxPoint.X, box.MaxPoint.Y, box.MaxPoint.Z },
+        });
     });
   }
 
@@ -2279,14 +3026,17 @@ public static partial class AcadCommands
     var ptsArr = PluginRuntime.GetParameter(parameters, "points") as JsonArray;
     if (ptsArr == null || ptsArr.Count < uCnt * vCnt)
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "points array must contain uCount*vCount [x,y,z] entries.");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        var nurbsInput = new List<Point3d>();
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var ctrlPts = new Point3dCollection();
       for (int i = 0; i < uCnt * vCnt; i++)
       {
         var p = ptsArr[i] as JsonArray;
         if (p == null || p.Count < 3) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "points[" + i + "] must be [x,y,z].");
-        ctrlPts.Add(new Point3d(p[0].GetValue<double>(), p[1].GetValue<double>(), p[2].GetValue<double>()));
+        var cp = new Point3d(p[0].GetValue<double>(), p[1].GetValue<double>(), p[2].GetValue<double>());
+        ctrlPts.Add(cp);
+        nurbsInput.Add(cp);
       }
       var weights = new DoubleCollection();
       var wArr = PluginRuntime.GetParameter(parameters, "weights") as JsonArray;
@@ -2304,6 +3054,28 @@ public static partial class AcadCommands
       transaction.AddNewlyCreatedDBObject(surf, true);
       var created = CivilObjectUtils.GetRequiredObject<Autodesk.AutoCAD.DatabaseServices.NurbSurface>(transaction, id, OpenMode.ForRead);
       return (object?)new Dictionary<string, object?> { ["nurbsSurface"] = "done", ["handle"] = CivilObjectUtils.GetHandle(created) };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var sh = dict.TryGetValue("handle", out var hv) ? hv as string : null;
+      if (string.IsNullOrEmpty(sh)) return MutationEvidence.Mark(dict, false, "response carries no surface handle");
+      if (!MutationEvidence.TryResolve(database, vtx, sh, out var ent2) || ent2 is not Autodesk.AutoCAD.DatabaseServices.NurbSurface ns)
+        return MutationEvidence.Mark(dict, false, "NURBS surface missing after commit");
+      var countOk = ns.NumberOfControlPointsInU == uCnt && ns.NumberOfControlPointsInV == vCnt;
+      var pending = new List<Point3d>(nurbsInput);
+      var unmatched = 0;
+      for (var uu = 0; uu < ns.NumberOfControlPointsInU; uu++)
+        for (var vv = 0; vv < ns.NumberOfControlPointsInV; vv++)
+        {
+          var got = ns.GetControlPointAt(uu, vv);
+          var hit = -1;
+          for (var k = 0; k < pending.Count; k++) if (MutationEvidence.NearPoint(pending[k], got, 1e-4)) { hit = k; break; }
+          if (hit >= 0) pending.RemoveAt(hit); else unmatched++;
+        }
+      var ok = countOk && unmatched == 0 && pending.Count == 0;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "control net mismatch: uCount=" + ns.NumberOfControlPointsInU + " vCount=" + ns.NumberOfControlPointsInV + " unmatched=" + unmatched + " leftover=" + pending.Count,
+        new Dictionary<string, object?> { ["actualControlPoints"] = ns.NumberOfControlPointsInU * ns.NumberOfControlPointsInV, ["requestedControlPoints"] = nurbsInput.Count, ["actualUnmatched"] = unmatched });
     });
   }
 
@@ -2326,7 +3098,8 @@ public static partial class AcadCommands
     var movesArr = PluginRuntime.GetParameter(parameters, "moves") as JsonArray;
     if ((ptsArr == null || ptsArr.Count == 0) && (movesArr == null || movesArr.Count == 0))
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "Need points or moves array.");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        var nurbsExpect = new List<(int U, int V, Point3d Want)>();
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var surf = CivilObjectUtils.GetRequiredObject<Autodesk.AutoCAD.DatabaseServices.NurbSurface>(transaction, id, OpenMode.ForWrite);
@@ -2338,7 +3111,9 @@ public static partial class AcadCommands
           var p = n as JsonArray;
           if (p == null || p.Count < 5) continue;
           var u = PluginRuntime.GetRequiredIntFromNode(p[0], "u"); var v = PluginRuntime.GetRequiredIntFromNode(p[1], "v");
-          surf.SetControlPointAt(u, v, new Point3d(PluginRuntime.GetRequiredDoubleFromNode(p[2], "x"), PluginRuntime.GetRequiredDoubleFromNode(p[3], "y"), PluginRuntime.GetRequiredDoubleFromNode(p[4], "z")));
+          var abs = new Point3d(PluginRuntime.GetRequiredDoubleFromNode(p[2], "x"), PluginRuntime.GetRequiredDoubleFromNode(p[3], "y"), PluginRuntime.GetRequiredDoubleFromNode(p[4], "z"));
+          surf.SetControlPointAt(u, v, abs);
+          nurbsExpect.Add((u, v, abs));
           edited++;
         }
       }
@@ -2355,6 +3130,21 @@ public static partial class AcadCommands
         }
       }
       return (object?)new Dictionary<string, object?> { ["editNurbsControlPoints"] = "done", ["edited"] = edited };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, handle, out var ent2) || ent2 is not Autodesk.AutoCAD.DatabaseServices.NurbSurface ns2)
+        return MutationEvidence.Mark(dict, false, "NURBS surface missing after commit");
+      if (nurbsExpect.Count == 0) return MutationEvidence.Mark(dict, false, "no absolute control point edits were requested (relative moves need a before/after snapshot)");
+      var bad = new List<string>();
+      foreach (var e in nurbsExpect)
+      {
+        var got = ns2.GetControlPointAt(e.U, e.V);
+        if (!MutationEvidence.NearPoint(got, e.Want, 1e-4)) bad.Add("(" + e.U + "," + e.V + ")=[" + got.X + "," + got.Y + "," + got.Z + "]");
+      }
+      var ok = bad.Count == 0;
+      return MutationEvidence.Mark(dict, ok, ok ? null : "control points did not stick: " + string.Join(" ", bad),
+        new Dictionary<string, object?> { ["actualVerifiedPoints"] = nurbsExpect.Count - bad.Count, ["requestedPoints"] = nurbsExpect.Count });
     });
   }
 
@@ -2366,14 +3156,23 @@ public static partial class AcadCommands
     var thickness = PluginRuntime.GetRequiredDouble(parameters, "thickness");
     var bothSides = PluginRuntime.GetOptionalBool(parameters, "bothSides") ?? false;
     if (thickness <= 0) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "thickness must be > 0.");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double thickenArea = -1;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       // 2026-08-11：NurbSurface → Surface 基类（兼容 LoftedSurface 等所有曲面）
       var surf = CivilObjectUtils.GetRequiredObject<Autodesk.AutoCAD.DatabaseServices.Surface>(transaction, id, OpenMode.ForRead);
+      try { thickenArea = surf.GetArea(); } catch { thickenArea = -1; }
       using var solid = surf.Thicken(thickness, bothSides);
       var result = AppendSolid(transaction, database, solid, null);
       return (object?)new Dictionary<string, object?> { ["thickenSurface"] = "done", ["solidHandle"] = result["handle"] };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var solidHandle = dict.TryGetValue("solidHandle", out var sv) ? sv as string : null;
+      if (string.IsNullOrEmpty(solidHandle)) return MutationEvidence.Mark(dict, false, "response carries no solid handle");
+      if (thickenArea <= 0) return MutationEvidence.MarkSolidVolumeBetween(dict, database, vtx, solidHandle, 0.0, 1e12, "thicken (surface area unknown)");
+      return MutationEvidence.MarkSolidVolume(dict, database, vtx, solidHandle, thickenArea * thickness, "thicken (area x thickness)", 5e-2);
     });
   }
 
@@ -2381,15 +3180,19 @@ public static partial class AcadCommands
   {
     var profileHandle = PluginRuntime.GetRequiredString(parameters, "profileHandle");
     var pathHandle = PluginRuntime.GetRequiredString(parameters, "pathHandle");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double sweepArea = -1;
+    double pathLength = -1;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var profileId = HandleToObjectId(database, profileHandle);
       var pathId = HandleToObjectId(database, pathHandle);
       var profileEnt = CivilObjectUtils.GetRequiredObject<Entity>(transaction, profileId, OpenMode.ForRead);
       using var reg = CreateRegionFromEntity(profileEnt);
+      if (reg != null) sweepArea = reg.Area;
       if (reg == null)
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "SWEEP requires a closed profile curve.");
       var path = CivilObjectUtils.GetRequiredObject<Curve>(transaction, pathId, OpenMode.ForRead);
+      pathLength = MutationEvidence.CurveLength(path);
       using var solid = new Solid3d();
       solid.CreateSweptSolid(reg, path, new SweepOptions());
       var result = AppendSolid(transaction, database, solid, null);
@@ -2397,6 +3200,13 @@ public static partial class AcadCommands
       orig.UpgradeOpen(); // 2026-08-12 M5: 同事务已 ForRead, 避免双开
       orig.Erase();
       return (object?)new Dictionary<string, object?> { ["sweep"] = "done", ["solidHandle"] = result["handle"] };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var solidHandle = dict.TryGetValue("solidHandle", out var sh) ? sh as string : null;
+      if (string.IsNullOrEmpty(solidHandle)) return MutationEvidence.Mark(dict, false, "response carries no solid handle");
+      if (sweepArea <= 0 || pathLength <= 0) return MutationEvidence.Mark(dict, false, "could not measure profile/path, so the sweep cannot be verified");
+      return MutationEvidence.MarkSolidVolume(dict, database, vtx, solidHandle, sweepArea * pathLength, "sweep", 2e-2);
     });
   }
 
@@ -2405,7 +3215,9 @@ public static partial class AcadCommands
     var handles = PluginRuntime.GetParameter(parameters, "handles") as JsonArray;
     if (handles == null || handles.Count < 2)
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "booleanUnion requires at least 2 handles.");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double unionOperandVolume = -1;
+    double unionIntersectionVolume = -1;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var solids = new List<Solid3d>();
       foreach (var n in handles)
@@ -2418,12 +3230,35 @@ public static partial class AcadCommands
       if (solids.Count < 2)
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "booleanUnion requires at least 2 solid handles.");
       var first = solids[0];
+      unionOperandVolume = 0;
+      foreach (var s in solids) unionOperandVolume += s.MassProperties.Volume;
+      unionIntersectionVolume = 0;
+      try
+      {
+        using var probeA = (Solid3d)first.Clone();
+        using var probeB = (Solid3d)solids[1].Clone();
+        probeA.BooleanOperation(BooleanOperationType.BoolIntersect, probeB);
+        unionIntersectionVolume = probeA.MassProperties.Volume;
+      }
+      catch { unionIntersectionVolume = -1; }
       for (int i = 1; i < solids.Count; i++)
       {
         first.BooleanOperation(BooleanOperationType.BoolUnite, solids[i]);
         solids[i].Erase(); // 布尔运算后 other 被消耗,删除残留
       }
       return (object?)new Dictionary<string, object?> { ["union"] = "done", ["handle"] = CivilObjectUtils.GetHandle(first) };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var solidHandle = dict.TryGetValue("handle", out var sh) ? sh as string : null;
+      if (string.IsNullOrEmpty(solidHandle)) return MutationEvidence.Mark(dict, false, "response carries no merged handle");
+      if (unionOperandVolume <= 0) return MutationEvidence.Mark(dict, false, "could not measure the operands, so the union cannot be verified");
+      if (unionIntersectionVolume >= 0)
+      {
+        var expected = unionOperandVolume - unionIntersectionVolume;
+        return MutationEvidence.MarkSolidVolume(dict, database, vtx, solidHandle, expected, "union (sum - intersection)");
+      }
+      return MutationEvidence.MarkSolidVolumeBetween(dict, database, vtx, solidHandle, unionOperandVolume * 0.0, unionOperandVolume, "union (intersection unknown, bounds only)");
     });
   }
 
@@ -2432,13 +3267,36 @@ public static partial class AcadCommands
   {
     var mainHandle = PluginRuntime.GetRequiredString(parameters, "mainHandle");
     var toolHandle = PluginRuntime.GetRequiredString(parameters, "toolHandle");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double subtractVolume = -1;
+    double subtractIntersection = -1;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var main = CivilObjectUtils.GetRequiredObject<Solid3d>(transaction, HandleToObjectId(database, mainHandle), OpenMode.ForWrite);
       var tool = CivilObjectUtils.GetRequiredObject<Solid3d>(transaction, HandleToObjectId(database, toolHandle), OpenMode.ForWrite);
+      subtractVolume = main.MassProperties.Volume;
+      subtractIntersection = 0;
+      try
+      {
+        using var probeA = (Solid3d)main.Clone();
+        using var probeB = (Solid3d)tool.Clone();
+        probeA.BooleanOperation(BooleanOperationType.BoolIntersect, probeB);
+        subtractIntersection = probeA.MassProperties.Volume;
+      }
+      catch { subtractIntersection = -1; }
       main.BooleanOperation(BooleanOperationType.BoolSubtract, tool);
       tool.Erase(); // 布尔运算后 tool 被消耗
       return (object?)new Dictionary<string, object?> { ["subtract"] = mainHandle };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (subtractVolume <= 0) return MutationEvidence.Mark(dict, false, "could not measure the main solid, so the subtraction cannot be verified");
+      if (subtractIntersection >= 0)
+      {
+        var expected = subtractVolume - subtractIntersection;
+        if (expected <= 1e-9) return MutationEvidence.MarkSolidVolumeBetween(dict, database, vtx, mainHandle, 0.0, 1e-6, "subtract (tool covers the main solid)");
+        return MutationEvidence.MarkSolidVolume(dict, database, vtx, mainHandle, expected, "subtract (main - intersection)");
+      }
+      return MutationEvidence.MarkSolidVolumeBetween(dict, database, vtx, mainHandle, subtractVolume * 0.0, subtractVolume, "subtract (intersection unknown, bounds only)");
     });
   }
 
@@ -2449,12 +3307,20 @@ public static partial class AcadCommands
     var dx = PluginRuntime.GetRequiredDouble(parameters, "dx");
     var dy = PluginRuntime.GetRequiredDouble(parameters, "dy");
     var dz = PluginRuntime.GetRequiredDouble(parameters, "dz");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    var matrix = Matrix3d.Displacement(new Vector3d(dx, dy, dz));
+    Point3d[] probes = Array.Empty<Point3d>();
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
-      var id = HandleToObjectId(database, handle);
+      if (!MutationEvidence.TryGetObjectId(database, handle, out var id))
+        return new Dictionary<string, object?> { ["error"] = "not found", ["handle"] = handle };
       var ent = CivilObjectUtils.GetRequiredObject<Entity>(transaction, id, OpenMode.ForWrite);
-      ent.TransformBy(Matrix3d.Displacement(new Vector3d(dx, dy, dz)));
-      return (object?)new Dictionary<string, object?> { ["move3d"] = handle };
+      MutationEvidence.TryGetProbePoints(ent, out probes);
+      ent.TransformBy(matrix);
+      return (object?)new Dictionary<string, object?> { ["move3d"] = handle, ["dx"] = dx, ["dy"] = dy, ["dz"] = dz };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      return MutationEvidence.VerifyTransform(dict, database, vtx, handle, matrix, probes);
     });
   }
 
@@ -2463,18 +3329,26 @@ public static partial class AcadCommands
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
     var p1x = PluginRuntime.GetRequiredDouble(parameters, "p1x"); var p1y = PluginRuntime.GetRequiredDouble(parameters, "p1y"); var p1z = PluginRuntime.GetRequiredDouble(parameters, "p1z");
     var p2x = PluginRuntime.GetRequiredDouble(parameters, "p2x"); var p2y = PluginRuntime.GetRequiredDouble(parameters, "p2y"); var p2z = PluginRuntime.GetRequiredDouble(parameters, "p2z");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    var p1 = new Point3d(p1x, p1y, p1z);
+    var p2 = new Point3d(p2x, p2y, p2z);
+    // 以 p1-p2 线段为镜像轴(XY 平面内)
+    var mirrorVec = (p2 - p1).GetNormal();
+    var normal = mirrorVec.CrossProduct(Vector3d.ZAxis).GetNormal();
+    var plane = new Plane(p1, normal);
+    var matrix = Matrix3d.Mirroring(plane);
+    Point3d[] probes = Array.Empty<Point3d>();
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
-      var id = HandleToObjectId(database, handle);
+      if (!MutationEvidence.TryGetObjectId(database, handle, out var id))
+        return new Dictionary<string, object?> { ["error"] = "not found", ["handle"] = handle };
       var ent = CivilObjectUtils.GetRequiredObject<Entity>(transaction, id, OpenMode.ForWrite);
-      var p1 = new Point3d(p1x, p1y, p1z);
-      var p2 = new Point3d(p2x, p2y, p2z);
-      // 以 p1-p2 线段为镜像轴(XY 平面内)
-      var mirrorVec = (p2 - p1).GetNormal();
-      var normal = mirrorVec.CrossProduct(Vector3d.ZAxis).GetNormal();
-      var plane = new Plane(p1, normal);
-      ent.TransformBy(Matrix3d.Mirroring(plane));
+      MutationEvidence.TryGetProbePoints(ent, out probes);
+      ent.TransformBy(matrix);
       return (object?)new Dictionary<string, object?> { ["mirror3d"] = handle };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      return MutationEvidence.VerifyTransform(dict, database, vtx, handle, matrix, probes);
     });
   }
 
@@ -2484,15 +3358,23 @@ public static partial class AcadCommands
     var ax = PluginRuntime.GetRequiredDouble(parameters, "ax"); var ay = PluginRuntime.GetRequiredDouble(parameters, "ay"); var az = PluginRuntime.GetRequiredDouble(parameters, "az");
     var bx = PluginRuntime.GetRequiredDouble(parameters, "bx"); var by = PluginRuntime.GetRequiredDouble(parameters, "by"); var bz = PluginRuntime.GetRequiredDouble(parameters, "bz");
     var angleDeg = PluginRuntime.GetRequiredDouble(parameters, "angle");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    var axisStart = new Point3d(ax, ay, az);
+    var axisEnd = new Point3d(bx, by, bz);
+    var axis = (axisEnd - axisStart).GetNormal();
+    var matrix = Matrix3d.Rotation(angleDeg * Math.PI / 180.0, axis, axisStart);
+    Point3d[] probes = Array.Empty<Point3d>();
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
-      var id = HandleToObjectId(database, handle);
+      if (!MutationEvidence.TryGetObjectId(database, handle, out var id))
+        return new Dictionary<string, object?> { ["error"] = "not found", ["handle"] = handle };
       var ent = CivilObjectUtils.GetRequiredObject<Entity>(transaction, id, OpenMode.ForWrite);
-      var axisStart = new Point3d(ax, ay, az);
-      var axisEnd = new Point3d(bx, by, bz);
-      var axis = (axisEnd - axisStart).GetNormal();
-      ent.TransformBy(Matrix3d.Rotation(angleDeg * Math.PI / 180.0, axis, axisStart));
-      return (object?)new Dictionary<string, object?> { ["rotate3d"] = handle };
+      MutationEvidence.TryGetProbePoints(ent, out probes);
+      ent.TransformBy(matrix);
+      return (object?)new Dictionary<string, object?> { ["rotate3d"] = handle, ["angle"] = angleDeg };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      return MutationEvidence.VerifyTransform(dict, database, vtx, handle, matrix, probes);
     });
   }
 
@@ -2507,12 +3389,15 @@ public static partial class AcadCommands
     var dx = PluginRuntime.GetOptionalDouble(parameters, "dx") ?? 1.0;
     var dy = PluginRuntime.GetOptionalDouble(parameters, "dy") ?? 1.0;
     var dz = PluginRuntime.GetOptionalDouble(parameters, "dz") ?? 1.0;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        Point3d[] a3Probes = Array.Empty<Point3d>();
+    var a3Placed = new List<Matrix3d>();
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var ent = CivilObjectUtils.GetRequiredObject<Entity>(transaction, id, OpenMode.ForRead);
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
       var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+      MutationEvidence.TryGetProbePoints(ent, out a3Probes);
       var newHandles = new List<string>();
       if (type == "polar")
       {
@@ -2521,7 +3406,9 @@ public static partial class AcadCommands
         {
           var angle = (Math.PI * 2.0 * i) / count;
           var clone = (Entity)ent.Clone();
-          clone.TransformBy(Matrix3d.Rotation(angle, Vector3d.ZAxis, Point3d.Origin));
+          var a3m = Matrix3d.Rotation(angle, Vector3d.ZAxis, Point3d.Origin);
+          clone.TransformBy(a3m);
+          a3Placed.Add(a3m);
           var newId = modelSpace.AppendEntity(clone);
           transaction.AddNewlyCreatedDBObject(clone, true);
           newHandles.Add(CivilObjectUtils.GetHandle(CivilObjectUtils.GetRequiredObject<Entity>(transaction, newId, OpenMode.ForRead)));
@@ -2535,13 +3422,39 @@ public static partial class AcadCommands
             {
               if (l == 0 && r == 0 && c == 0) continue;
               var clone = (Entity)ent.Clone();
-              clone.TransformBy(Matrix3d.Displacement(new Vector3d(dx * c, dy * r, dz * l)));
+              var a3m2 = Matrix3d.Displacement(new Vector3d(dx * c, dy * r, dz * l));
+              clone.TransformBy(a3m2);
+              a3Placed.Add(a3m2);
               var newId = modelSpace.AppendEntity(clone);
               transaction.AddNewlyCreatedDBObject(clone, true);
               newHandles.Add(CivilObjectUtils.GetHandle(CivilObjectUtils.GetRequiredObject<Entity>(transaction, newId, OpenMode.ForRead)));
             }
       }
       return (object?)new Dictionary<string, object?> { ["array3d"] = handle, ["createdHandles"] = newHandles };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (a3Probes.Length == 0) return MutationEvidence.Mark(dict, false, "no probe points were captured before arraying");
+      var handles = dict.TryGetValue("createdHandles", out var hv) ? hv as System.Collections.Generic.List<string> : null;
+      if (handles == null) return MutationEvidence.Mark(dict, false, "response carries no createdHandles list");
+      var problems = new List<string>();
+      var checkedCount = 0;
+      foreach (var h in handles)
+      {
+        if (!MutationEvidence.TryResolve(database, vtx, h, out var clone) || clone == null) { problems.Add(h + "(missing)"); continue; }
+        if (!MutationEvidence.TryGetProbePoints(clone, out var afterPts)) { problems.Add(h + "(unreadable)"); continue; }
+        var matched = false;
+        foreach (var mtx in a3Placed)
+        {
+          var okAll = afterPts.Length == a3Probes.Length;
+          if (okAll) for (var i = 0; i < afterPts.Length; i++) if (!MutationEvidence.NearPoint(a3Probes[i].TransformBy(mtx), afterPts[i], 1e-4)) { okAll = false; break; }
+          if (okAll) { matched = true; break; }
+        }
+        if (matched) checkedCount++; else problems.Add(h + "(not in any requested slot)");
+      }
+      var ok = problems.Count == 0 && checkedCount == handles.Count && handles.Count > 0;
+      return MutationEvidence.Mark(dict, ok, ok ? null : string.Join("; ", problems),
+        new Dictionary<string, object?> { ["actualChecked"] = checkedCount, ["actualCreated"] = handles.Count });
     });
   }
 
@@ -2557,7 +3470,8 @@ public static partial class AcadCommands
     var p2z = PluginRuntime.GetOptionalDouble(parameters, "p2z") ?? 0;
     var p3z = PluginRuntime.GetOptionalDouble(parameters, "p3z") ?? 0;
     var keepBoth = PluginRuntime.GetOptionalBool(parameters, "keepBoth") ?? false;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double sliceVolumeBefore = -1;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var solid = CivilObjectUtils.GetRequiredObject<Solid3d>(transaction, id, OpenMode.ForWrite);
@@ -2570,6 +3484,7 @@ public static partial class AcadCommands
       if (normal.Length < 1e-9)
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "sliceSolid: the three points are collinear, they do not define a plane.");
       var plane = new Plane(p1, p2, p3);
+      sliceVolumeBefore = solid.MassProperties.Volume;
       if (keepBoth)
       {
         // Slice(plane, true) returns the other half as a memory object; both halves end up in the drawing.
@@ -2598,6 +3513,20 @@ public static partial class AcadCommands
         ["slice"] = handle,
         ["normal"] = new[] { Math.Round(normal.X, 9), Math.Round(normal.Y, 9), Math.Round(normal.Z, 9) },
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (!keepBoth) return MutationEvidence.MarkSolidVolumeBetween(dict, database, vtx, handle, 0.0, sliceVolumeBefore > 0 ? sliceVolumeBefore : 1e12, "slice (one half kept)");
+      var createdHandle = dict.TryGetValue("createdHandle", out var ch) ? ch as string : null;
+      if (string.IsNullOrEmpty(createdHandle)) return MutationEvidence.Mark(dict, false, "keepBoth was requested but no second handle came back");
+      if (sliceVolumeBefore <= 0) return MutationEvidence.Mark(dict, false, "could not measure the solid before slicing");
+      if (!MutationEvidence.TryGetSolidInfo(database, vtx, handle, out var v1, out _) || !MutationEvidence.TryGetSolidInfo(database, vtx, createdHandle, out var v2, out _))
+        return MutationEvidence.Mark(dict, false, "one of the two halves is unreadable after commit");
+      var sum = v1 + v2;
+      var ok = System.Math.Abs(sum - sliceVolumeBefore) <= System.Math.Max(5e-3 * sliceVolumeBefore, 1e-6);
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "halves add up to " + sum + ", the solid was " + sliceVolumeBefore,
+        new Dictionary<string, object?> { ["actualVolume"] = sum, ["expectedVolume"] = sliceVolumeBefore, ["actualHalfVolumes"] = new[] { v1, v2 } });
     });
   }
 
@@ -2625,7 +3554,7 @@ public static partial class AcadCommands
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
     // 2026-10-10 6.2 API 化：原走 `_.CONVTOSURFACE` 命令（投递即返回、无结果）→ 改真 API `Surface.CreateFrom(Entity)`
     // 实测（api-inspect 25.0.58）：Surface.CreateFrom(Entity) 存在。
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
       var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
@@ -2642,6 +3571,18 @@ public static partial class AcadCommands
         ["surfaceHandle"] = surface.Handle.ToString(),
         ["status"] = "created",
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var sh = dict.TryGetValue("surfaceHandle", out var sv) ? sv as string : null;
+      if (string.IsNullOrEmpty(sh)) return MutationEvidence.Mark(dict, false, "response carries no surface handle");
+      if (!MutationEvidence.TryResolve(database, vtx, sh, out var created) || created == null)
+        return MutationEvidence.Mark(dict, false, "converted surface is missing after commit");
+      var isSurface = created is Autodesk.AutoCAD.DatabaseServices.Surface;
+      var sourceAlive = !MutationEvidence.IsGone(database, vtx, handle);
+      var ok = isSurface && sourceAlive;
+      return MutationEvidence.Mark(dict, ok, ok ? null : "created=" + created.GetType().Name + ", sourceAlive=" + sourceAlive,
+        new Dictionary<string, object?> { ["actualType"] = created.GetType().Name, ["actualSourceAlive"] = sourceAlive });
     });
   }
 
@@ -2649,13 +3590,17 @@ public static partial class AcadCommands
   {
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
     // 2026-10-10 6.2 API 化：原走 `_.CONVTOSOLID` 命令（投递即返回、无结果）→ Region.CreateFromCurves + Solid3d.Extrude（同步返回）
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double profileArea = -1;
+    double convertThickness = -1;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var ent = CivilObjectUtils.GetRequiredObject<Entity>(transaction, id, OpenMode.ForRead);
       // 25.0.58 无 Entity/Curve.Thickness（API 精简），故高度由 height 指定（缺省 1.0）
       var thickness = PluginRuntime.GetOptionalDouble(parameters, "height") ?? 1.0;
+      convertThickness = thickness;
       using var reg = CreateRegionFromEntity(ent);
+      if (reg != null) profileArea = reg.Area;
       if (reg == null)
         throw new JsonRpcDispatchException("CIVIL3D.CONVERSION_FAILED", Loc.Tk("error.convToSolidFailed"));
       if (System.Math.Abs(thickness) < 1e-9)
@@ -2671,6 +3616,12 @@ public static partial class AcadCommands
         ["note"] = PluginRuntime.GetOptionalDouble(parameters, "height") == null ? "No height given; extruded with the default 1.0" : null,
         ["method"] = "geometry",
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var solidHandle = dict.TryGetValue("solidHandle", out var sh) ? sh as string : null;
+      if (string.IsNullOrEmpty(solidHandle)) return MutationEvidence.Mark(dict, false, "response carries no solid handle");
+      return MutationEvidence.MarkSolidVolume(dict, database, vtx, solidHandle, profileArea * System.Math.Abs(convertThickness), "convertToSolid");
     });
   }
 
@@ -2691,12 +3642,25 @@ public static partial class AcadCommands
   {
     var handle = PluginRuntime.GetRequiredString(parameters, "handle");
     var materialName = PluginRuntime.GetRequiredString(parameters, "materialName");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    // 2026-12-15：提交后回读 —— 实体的 Material 字段必须等于请求值
+    var assignedHandle = "";
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var id = HandleToObjectId(database, handle);
       var ent = CivilObjectUtils.GetRequiredObject<Entity>(transaction, id, OpenMode.ForWrite);
-      ent.Material = materialName;
+      try { ent.Material = materialName; }
+      catch (Autodesk.AutoCAD.Runtime.Exception ex) { throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "assignMaterial could not set material '" + materialName + "' on entity " + handle + " (" + ex.ErrorStatus + "). Use a material that exists in this drawing (e.g. Global or ByLayer)."); }
+      assignedHandle = CivilObjectUtils.GetHandle(ent);
       return (object?)new Dictionary<string, object?> { ["material"] = materialName };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, assignedHandle, out var ent))
+        return MutationEvidence.Mark(dict, false, "entity " + assignedHandle + " not found after commit");
+      var actual = (ent as Entity)?.Material ?? "";
+      var ok = string.Equals(actual, materialName, StringComparison.OrdinalIgnoreCase);
+      return MutationEvidence.Mark(dict, ok, ok ? null : "available .Material reads '" + actual + "', expected '" + materialName + "'",
+        new Dictionary<string, object?> { ["actualMaterial"] = actual });
     });
   }
 
@@ -2971,7 +3935,7 @@ public static partial class AcadCommands
       // 2026-11-17 P24: 块内几何单条就很大（含 vertices），必须自己按字节裁
       var bulkBudget = BulkResponse.ResolveBudget(parameters);
       var (keptCount, byteLimited) = BulkResponse.Trim(results, bulkBudget);
-      return (object?)new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["blockName"] = blockName,
         ["isAnonymous"] = btr.IsAnonymous,
@@ -2988,6 +3952,10 @@ public static partial class AcadCommands
         ["truncated"] = offset + results.Count < total,
         ["entities"] = results
       };
+      if (results.Count == 0) result["emptyReason"] = total == 0
+        ? "block definition '" + blockName + "' contains no entity"
+        : "offset " + offset + " is at or past the block's total of " + total + " entity(ies)";
+      return (object?)result;
     });
   }
 
@@ -3063,9 +4031,10 @@ public static partial class AcadCommands
         results.Add(info);
       }
       var reachedMax = results.Count >= maxCount;
+      var matchedBeforeOffset = skipped;
       var bulkBudget = BulkResponse.ResolveBudget(parameters);
       var (keptCount, byteLimited) = BulkResponse.Trim(results, bulkBudget);
-      return (object?)new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["count"] = results.Count,
         ["returnedCount"] = keptCount,
@@ -3077,6 +4046,31 @@ public static partial class AcadCommands
         ["truncated"] = reachedMax || byteLimited,
         ["blocks"] = results
       };
+      if (results.Count == 0)
+      {
+        var layerTable = transaction.GetObject(database.LayerTableId, OpenMode.ForRead) as LayerTable;
+        var layerExists = false;
+        var similarLayers = new List<string>();
+        if (layerTable != null)
+        {
+          foreach (ObjectId lid in layerTable)
+          {
+            var ltr = transaction.GetObject(lid, OpenMode.ForRead) as LayerTableRecord;
+            if (ltr == null) continue;
+            if (string.Equals(ltr.Name, layer, StringComparison.OrdinalIgnoreCase)) layerExists = true;
+            else if (ltr.Name.IndexOf(layer, StringComparison.OrdinalIgnoreCase) >= 0) similarLayers.Add(ltr.Name);
+          }
+        }
+        result["similarLayers"] = similarLayers.Take(8).ToList();
+        result["emptyReason"] = !layerExists
+          ? "layer '" + layer + "' does not exist in this drawing (similarLayers lists the closest names) - a typo here returns 0 blocks and looks like an empty layer"
+          : offset > 0 && matchedBeforeOffset > 0
+            ? "offset " + offset + " is past the last matching block reference (" + matchedBeforeOffset + " matched before offset)"
+            : !string.IsNullOrEmpty(blockName) || minZ != null || maxZ != null
+              ? "layer '" + layer + "' has no block reference matching the blockName / Z-range filters"
+              : "layer '" + layer + "' has no block reference in model space";
+      }
+      return (object?)result;
     });
   }
 
@@ -3384,15 +4378,33 @@ public static partial class AcadCommands
         var pos = GetEntityPosition(ent);
         if (pos != null) { positioned++; if (pos.Value.Z != 0) zNonZero++; }
       }
-      return (object?)new Dictionary<string, object?>
+      var result = (Dictionary<string, object?>)new Dictionary<string, object?>
       {
         ["layer"] = layer,
         ["total"] = total,
+        ["count"] = total,
         ["types"] = typeCounts.OrderByDescending(kv => kv.Value).ToDictionary(kv => kv.Key, kv => kv.Value),
         ["blockNames"] = blockNames.OrderByDescending(kv => kv.Value).Take(15).ToDictionary(kv => kv.Key, kv => kv.Value),
         ["text"] = new { total = textTotal, numericRatio = textTotal > 0 ? Math.Round((double)textNumeric / textTotal, 2) : 0, samples = textSamples },
         ["z"] = new { positioned, zNonZeroRatio = positioned > 0 ? Math.Round((double)zNonZero / positioned, 2) : 0, note = "Low z≠0 ratio → elevation may live in block attributes or text content; do not filter by z" },
       };
+      // 2026-12-12 P1: 0 个对象必须区分“图层不存在”和“图层存在但模型空间里没东西”。
+      if (total == 0)
+      {
+        var layerExists = false;
+        try
+        {
+          // 2026-12-12 真机：LookupUtils.GetLayerId(strict:false) 对不存在的图层也会返回非空 id（回退），
+          // 判存在必须直接查 LayerTable。
+          var layerTable = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
+          layerExists = layerTable.Has(layer);
+        }
+        catch { layerExists = false; }
+        result["emptyReason"] = layerExists
+          ? "layer '" + layer + "' exists but has no entities in model space"
+          : "layer '" + layer + "' does not exist in this drawing";
+      }
+      return (object?)result;
     });
   }
 
@@ -3415,13 +4427,15 @@ public static partial class AcadCommands
       var files = new List<object?>();
       foreach (var f in Directory.GetFiles(full))
         files.Add(new Dictionary<string, object?> { ["name"] = Path.GetFileName(f), ["size"] = new FileInfo(f).Length, ["dir"] = false });
-      return (object?)new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["path"] = full,
         ["dirs"] = dirs,
         ["files"] = files,
         ["count"] = dirs.Count + files.Count,
       };
+      if (dirs.Count == 0 && files.Count == 0) result["emptyReason"] = "directory exists but is empty (no subdirectories or files)";
+      return (object?)result;
     });
   }
 
@@ -3844,7 +4858,7 @@ public static partial class AcadCommands
   {
     var handles = ParseHandleArray(parameters, "handles");
     var color = PluginRuntime.GetRequiredInt(parameters, "color");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var ok = 0; var failed = new List<string>();
       foreach (var handle in handles)
@@ -3860,6 +4874,22 @@ public static partial class AcadCommands
         catch { failed.Add(handle); }
       }
       return (object?)new Dictionary<string, object?> { ["ok"] = ok, ["failed"] = failed };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 逐个回读 ColorIndex。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var mismatched = new List<string>();
+      var checkedCount = 0;
+      foreach (var handle in handles)
+      {
+        if (!MutationEvidence.TryResolve(database, vtx, handle, out var ent) || ent == null) { mismatched.Add(handle + "(missing)"); continue; }
+        checkedCount++;
+        if (ent.ColorIndex != color) mismatched.Add(handle + "->" + ent.ColorIndex);
+      }
+      var verified = mismatched.Count == 0 && checkedCount == handles.Count;
+      return MutationEvidence.Mark(dict, verified,
+        verified ? null : "mismatched: " + string.Join(",", mismatched),
+        new Dictionary<string, object?> { ["actualChecked"] = checkedCount, ["actualMismatched"] = mismatched });
     });
   }
 
@@ -3868,7 +4898,7 @@ public static partial class AcadCommands
   {
     var handles = ParseHandleArray(parameters, "handles");
     var layer = PluginRuntime.GetRequiredString(parameters, "layer");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var layerId = LookupUtils.GetLayerId(database, transaction, layer, strict: true); // 2026-08-12 M3: 用户指定图层必须存在
       var ok = 0; var failed = new List<string>();
@@ -3885,6 +4915,26 @@ public static partial class AcadCommands
         catch { failed.Add(handle); }
       }
       return (object?)new Dictionary<string, object?> { ["ok"] = ok, ["failed"] = failed, ["layer"] = layer };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 提交后逐个回读图层。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var mismatched = new List<string>();
+      var checkedCount = 0;
+      foreach (var handle in handles)
+      {
+        if (!MutationEvidence.TryResolve(database, vtx, handle, out var ent) || ent == null) { mismatched.Add(handle + "(missing)"); continue; }
+        checkedCount++;
+        if (!string.Equals(ent.Layer, layer, StringComparison.OrdinalIgnoreCase)) mismatched.Add(handle + "->" + ent.Layer);
+      }
+      var ok = mismatched.Count == 0 && checkedCount == handles.Count;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "mismatched: " + string.Join(",", mismatched),
+        new Dictionary<string, object?>
+        {
+          ["actualChecked"] = checkedCount,
+          ["actualMismatched"] = mismatched,
+        });
     });
   }
 
@@ -3968,9 +5018,10 @@ public static partial class AcadCommands
     var dx = PluginRuntime.GetRequiredDouble(parameters, "dx");
     var dy = PluginRuntime.GetRequiredDouble(parameters, "dy");
     var dz = PluginRuntime.GetOptionalDouble(parameters, "dz") ?? 0.0;
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var ok = 0; var failed = new List<string>();
+      var beforeMins = new Dictionary<string, double[]>();
       var disp = Autodesk.AutoCAD.Geometry.Matrix3d.Displacement(new Autodesk.AutoCAD.Geometry.Vector3d(dx, dy, dz));
       foreach (var handle in handles)
       {
@@ -3980,18 +5031,44 @@ public static partial class AcadCommands
           if (id.IsNull) { failed.Add(handle); continue; }
           var ent = transaction.GetObject(id, OpenMode.ForWrite) as Entity;
           if (ent == null) { failed.Add(handle); continue; }
+          // 2026-12-12 P1: 位移前外框最小点，提交后用来核对 "真的移了 (dx,dy,dz)"。
+          var before = ent.GeometricExtents.MinPoint;
           ent.TransformBy(disp); ok++;
+          beforeMins[handle] = new[] { before.X, before.Y, before.Z };
         }
         catch { failed.Add(handle); }
       }
-      return (object?)new Dictionary<string, object?> { ["ok"] = ok, ["failed"] = failed };
+      return (object?)new Dictionary<string, object?> { ["ok"] = ok, ["failed"] = failed, ["beforeMins"] = beforeMins };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (dict.TryGetValue("beforeMins", out var bm) && bm is Dictionary<string, double[]> before)
+      {
+        var mismatched = new List<string>();
+        var checkedCount = 0;
+        foreach (var kv in before)
+        {
+          if (!MutationEvidence.TryResolve(database, vtx, kv.Key, out var ent) || ent == null) { mismatched.Add(kv.Key + "(missing)"); continue; }
+          Point3d after;
+          try { after = ent.GeometricExtents.MinPoint; }
+          catch { mismatched.Add(kv.Key + "(noExtents)"); continue; }
+          checkedCount++;
+          var expect = new Point3d(kv.Value[0] + dx, kv.Value[1] + dy, kv.Value[2] + dz);
+          if (!MutationEvidence.NearPoint(after, expect, 1e-4)) mismatched.Add(kv.Key);
+        }
+        var verified = mismatched.Count == 0 && checkedCount == before.Count;
+        return MutationEvidence.Mark(dict, verified,
+          verified ? null : "mismatched: " + string.Join(",", mismatched),
+          new Dictionary<string, object?> { ["actualChecked"] = checkedCount, ["actualMismatched"] = mismatched });
+      }
+      return MutationEvidence.Mark(dict, false, "beforeMins missing (cannot verify)");
     });
   }
 
   public static Task<object?> DeleteEntitiesAsync(JsonObject? parameters)
   {
     var handles = ParseHandleArray(parameters, "handles");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var ok = 0; var failed = new List<string>();
       foreach (var handle in handles)
@@ -4000,13 +5077,30 @@ public static partial class AcadCommands
         {
           var id = database.GetObjectId(false, new Handle(long.Parse(handle, System.Globalization.NumberStyles.HexNumber)), 0);
           if (id.IsNull) { failed.Add(handle); continue; }
-          var ent = transaction.GetObject(id, OpenMode.ForWrite) as Entity;
+          Entity? ent;
+          try { ent = transaction.GetObject(id, OpenMode.ForWrite) as Entity; }
+          catch (Autodesk.AutoCAD.Runtime.Exception aex) when (aex.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.WasErased) { failed.Add(handle); continue; }
           if (ent == null) { failed.Add(handle); continue; }
           ent.Erase(true); ok++;
         }
         catch { failed.Add(handle); }
       }
       return (object?)new Dictionary<string, object?> { ["ok"] = ok, ["failed"] = failed };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 批量删除后逐个回读 —— 还在的算没删掉。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var stillThere = new List<string>();
+      var goneCount = 0;
+      foreach (var handle in handles)
+      {
+        if (MutationEvidence.IsGone(database, vtx, handle)) goneCount++;
+        else stillThere.Add(handle);
+      }
+      var verified = stillThere.Count == 0;
+      return MutationEvidence.Mark(dict, verified,
+        verified ? null : "still resolvable: " + string.Join(",", stillThere),
+        new Dictionary<string, object?> { ["actualGone"] = goneCount, ["actualStillThere"] = stillThere });
     });
   }
 
@@ -4063,13 +5157,16 @@ public static partial class AcadCommands
       var ent = CivilObjectUtils.GetRequiredObject<Entity>(transaction, id, OpenMode.ForRead);
       var collector = new List<Dictionary<string, object?>>();
       ExplodeCollect(ent, collector, 0, maxDepth, new HashSet<string>());
-      return (object?)new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["sourceHandle"] = handle,
         ["sourceType"] = ent.GetRXClass().Name,
         ["items"] = collector,
         ["itemCount"] = collector.Count,
+        ["count"] = collector.Count,
       };
+      if (collector.Count == 0) result["emptyReason"] = "explode traversal produced no sub-item within maxDepth=" + maxDepth + " (a plain entity with no components)";
+      return (object?)result;
     });
   }
 

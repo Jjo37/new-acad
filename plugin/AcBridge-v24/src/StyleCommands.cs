@@ -37,11 +37,15 @@ public static class StyleCommands
         })
         .ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["objectType"] = objectType,
         ["styles"] = styleItems,
+        ["count"] = styleItems.Count,
       };
+      // 2026-12-12 P1: 空结果说清原因（未知 objectType vs 真的没样式）。
+      if (styleItems.Count == 0) result["emptyReason"] = "no style for objectType '" + objectType + "' in this drawing";
+      return result;
     });
   }
 
@@ -57,12 +61,14 @@ public static class StyleCommands
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var styles = GetStyleCollection(civilDoc, objectType);
+      var styleNames = new List<string?>();
 
       foreach (ObjectId id in styles)
       {
         var obj = transaction.GetObject(id, OpenMode.ForRead);
         if (obj == null) continue;
         var name = CivilObjectUtils.GetName(obj);
+        styleNames.Add(name);
         if (!string.Equals(name, styleName, StringComparison.OrdinalIgnoreCase)) continue;
 
         // Collect all readable primitive properties for detail view
@@ -86,7 +92,7 @@ public static class StyleCommands
       }
 
       throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
-        $"Style '{styleName}' was not found for object type '{objectType}'.");
+        $"objectType '{objectType}': " + CivilObjectUtils.NotFoundHint("Style", styleName, styleNames));
     });
   }
 

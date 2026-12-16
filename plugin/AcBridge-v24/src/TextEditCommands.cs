@@ -93,6 +93,7 @@ internal static class TextEditCommands
         scannedEntities = scanned,
         matchedLayers = matchedLayers.OrderByDescending(kv => kv.Value).Take(20)
           .Select(kv => new Dictionary<string, object?> { ["layer"] = kv.Key, ["count"] = kv.Value }).ToList(),
+        emptyReason = totalDistinct == 0 ? "no text entity matched (nothing in model space/layouts/selected block attributes, or the pattern/layer/bbox filters excluded everything)" : null,
         textScope = TextTargets.DescribeScope(targets, options, blockDefinitionTextsOmitted),
         hint = TextTargets.JoinHints(
           totalDistinct == 0

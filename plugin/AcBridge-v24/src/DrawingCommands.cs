@@ -671,6 +671,7 @@ public static class DrawingCommands
         textScope = TextTargets.DescribeScope(list, options, blockDefinitionTextsOmitted),
         scannedEntities = scanned,
         matchedLayers = matchedLayerList,
+        emptyReason = total == 0 ? (options.Pattern != null || options.Bbox.HasValue || !string.IsNullOrEmpty(options.LayerFilter) ? "no text entity matched the filters (pattern / bbox / layer substring)" : "no text entity found in this drawing (model space, layouts, and selected block attributes scanned)") : null,
         hint = TextTargets.JoinHints(
           (total == 0 && !string.IsNullOrEmpty(options.LayerFilter))
             ? $"No text entity on a layer whose name contains '{options.LayerFilter}' (matching is case-insensitive substring). matchedLayers is empty - try leaving layer empty, or check the layer name."
@@ -1131,7 +1132,7 @@ public static class DrawingCommands
     var cy = centerArr[1]?.GetValue<double>() ?? 0;
     var cz = centerArr.Count > 2 ? centerArr[2]?.GetValue<double>() ?? 0 : 0;
 
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var bt = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
       var btr = (BlockTableRecord)transaction.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
@@ -1144,6 +1145,22 @@ public static class DrawingCommands
       transaction.AddNewlyCreatedDBObject(circle, true);
 
       return new Dictionary<string, object?> { ["handle"] = CivilObjectUtils.GetHandle(circle) };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 提交后回读 —— 圆真的在、半径圆心对得上才算成功。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var handle = dict.TryGetValue("handle", out var h) ? h as string : null;
+      if (!MutationEvidence.TryResolve(database, vtx, handle, out var ent) || ent is not Circle actual)
+        return MutationEvidence.Mark(dict, false, "circle not found after commit (handle=" + (handle ?? "?") + ")");
+      var radiusOk = MutationEvidence.Near(actual.Radius, diameter / 2.0, MutationEvidence.PointTol);
+      var centerOk = MutationEvidence.NearPoint(actual.Center, new Point3d(cx, cy, cz), MutationEvidence.PointTol);
+      return MutationEvidence.Mark(dict, radiusOk && centerOk,
+        radiusOk && centerOk ? null : $"radius={actual.Radius:R}, center={actual.Center}",
+        new Dictionary<string, object?>
+        {
+          ["actualRadius"] = actual.Radius,
+          ["actualCenter"] = new[] { actual.Center.X, actual.Center.Y, actual.Center.Z },
+        });
     });
   }  public static Task<object?> CreateEllipseAsync(JsonObject? parameters)
   {
@@ -1165,7 +1182,9 @@ public static class DrawingCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "createEllipse requires ratio in (0, 1] (minor/major).");
     }
 
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        var ellipseHandle = "";
+
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
       var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
@@ -1183,7 +1202,20 @@ public static class DrawingCommands
       var ellipseId = modelSpace.AppendEntity(ellipse);
       transaction.AddNewlyCreatedDBObject(ellipse, true);
 
-      return new Dictionary<string, object?> { ["handle"] = CivilObjectUtils.GetHandle(ellipse) };
+      ellipseHandle = CivilObjectUtils.GetHandle(ellipse);
+      return new Dictionary<string, object?> { ["handle"] = ellipseHandle, ["majorRadius"] = majorRadius, ["ratio"] = ratio };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, ellipseHandle, out var ent) || ent is not Ellipse el)
+        return MutationEvidence.Mark(dict, false, "ellipse missing after commit");
+      var problems = new List<string>();
+      if (!MutationEvidence.NearPoint(el.Center, new Point3d(centerX, centerY, centerZ), 1e-4)) problems.Add("center=" + el.Center);
+      if (!MutationEvidence.Near(el.MajorRadius, majorRadius, 1e-4)) problems.Add("majorRadius=" + el.MajorRadius);
+      if (!MutationEvidence.Near(el.RadiusRatio, ratio, 1e-4)) problems.Add("radiusRatio=" + el.RadiusRatio);
+      var ok = problems.Count == 0;
+      return MutationEvidence.Mark(dict, ok, ok ? null : string.Join("; ", problems),
+        new Dictionary<string, object?> { ["actualCenter"] = new[] { el.Center.X, el.Center.Y, el.Center.Z }, ["actualMajorRadius"] = el.MajorRadius, ["actualRatio"] = el.RadiusRatio });
     });
   }
 

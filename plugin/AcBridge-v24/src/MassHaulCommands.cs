@@ -81,9 +81,10 @@ public static class MassHaulCommands
       ["type"] = r.Unbalanced.Type,
     };
 
-    return Task.FromResult<object?>(new Dictionary<string, object?>
+    var result = new Dictionary<string, object?>
     {
       ["sectionCount"] = sections.Count,
+      ["count"] = sections.Count,
       ["sections"] = sections,
       ["totals"] = new Dictionary<string, object?>
       {
@@ -101,7 +102,10 @@ public static class MassHaulCommands
       ["unbalanced"] = unbalanced,
       ["freeHaulDistance"] = r.FreeHaulDistance,
       ["note"] = "planMoment (FIFO allocation) and curveMoment (curve integration) are two independent algorithms; agreement means the result is self-consistent. Haul-moment unit = volume × distance",
-    });
+    };
+    // 2026-12-12 P1: 没有平衡区间时说清是“土方全为零/免费运距覆盖”而不是量算失败。
+    if (sections.Count == 0) result["emptyReason"] = "no balanced section was produced (every increment is zero, or free haul covers all of it)";
+    return Task.FromResult<object?>(result);
   }
 
   private static List<double> ReadDoubles(JsonObject? parameters, string name)

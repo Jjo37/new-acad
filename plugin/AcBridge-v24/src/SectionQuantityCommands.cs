@@ -127,10 +127,14 @@ public static class SectionQuantityCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
         "regions is required: [{assemblyName, startStation, endStation, regionName?, frequency?, frequencyAtCurves?}]");
 
-    return CivilExecution.WriteViaIdleAsync<object?>((doc, civilDoc, database, transaction) =>
+        var batchRegionsBefore = -1;
+    var batchRemoved = 0;
+
+    return CivilExecution.WriteViaIdleVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, transaction, corridorName, OpenMode.ForWrite);
       var baseline = GetBaseline(corridor, baselineIndex);
+      batchRegionsBefore = baseline.BaselineRegions.Count;
 
       // 已有区间（用于重叠检查）
       var occupied = new List<(double Start, double End, string Name)>();
@@ -272,6 +276,25 @@ public static class SectionQuantityCommands
         ["failed"] = failed,
         ["note"] = "one Rebuild for the whole batch; failures are reported per index and do not abort the rest; replaceOverlapping=true deletes the regions the request overlaps first (createCorridor always leaves a full-length default region)",
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, vtx, corridorName, OpenMode.ForRead);
+      var baseline = GetBaseline(corridor, baselineIndex);
+      var after = baseline.BaselineRegions.Count;
+      var created = dict.TryGetValue("createdCount", out var cc) && cc is int c1 ? c1 : -1;
+      var replaced = 0;
+      if (dict.TryGetValue("replacedRegions", out var rr))
+      {
+        if (rr is int r1) replaced = r1;
+        else if (rr is System.Collections.ICollection rc) replaced = rc.Count;
+      }
+      var expected = batchRegionsBefore + created - replaced;
+      var ok = batchRegionsBefore >= 0 && created >= 0 && after == expected;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "region count is " + after + ", expected " + expected + " (before " + batchRegionsBefore + ", created " + created + ", replaced " + replaced + ")",
+        new Dictionary<string, object?> { ["actualRegionCount"] = after, ["regionsBefore"] = batchRegionsBefore, ["expectedRegionCount"] = expected });
     });
   }
 
@@ -394,10 +417,11 @@ public static class SectionQuantityCommands
         csvPath = FileBoundary.WriteAllTextAtomic(outputPath!, sb.ToString(), new System.Text.UTF8Encoding(false), overwriteCsv, ".csv");
       }
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["corridorName"] = corridorName,
         ["regionCount"] = rows.Count,
+        ["count"] = rows.Count,
         ["totalLength"] = Math.Round(totalLength, 4),
         ["volumeByAssembly"] = totals,
         ["totalVolume"] = Math.Round(totals.Values.Sum(), 4),
@@ -406,6 +430,9 @@ public static class SectionQuantityCommands
         ["method"] = "section-area x region-length",
         ["note"] = "length = measured region station span; area = scanned hatch areas of the assembly in use; the corridor surface is NOT used for quantities (measured error +12.7%~+136%)",
       };
+      // 2026-12-12 P1: 0 行必须说得清为什么（没区域 / 装配里没有可量面积的图形）。
+      if (rows.Count == 0) result["emptyReason"] = "corridor '" + corridorName + "' produced no quantity rows (no regions, or the assemblies in use have no measurable hatch shapes)";
+      return result;
     });
   }
 

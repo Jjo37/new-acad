@@ -43,10 +43,13 @@ public static class SectionCommands
         }
       }
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["sampleLineGroups"] = sampleLineGroups,
+        ["count"] = sampleLineGroups.Count,
       };
+      if (sampleLineGroups.Count == 0) result["emptyReason"] = "alignment '" + alignmentName + "' has no sample line group";
+      return result;
     });
   }
 
@@ -152,10 +155,16 @@ public static class SectionCommands
           throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Sample line at station {station} was not found.");
         }
 
+        // 2026-12-12: 这里一直返回空数组（托管 API 拿不到截面数据）—— 以前静默为空，
+        // 调用方会当成“这个桩号没有曲面数据”。现改为如实自证：count=0 + 说明 + 指向可用替代。
         return new Dictionary<string, object?>
         {
           ["station"] = sampleLine.Station,
           ["surfaces"] = new List<object>(),
+          ["count"] = 0,
+          ["notSupported"] = true,
+          ["emptyReason"] = "sample-line surface section data is not exposed by the managed API in this build; "
+            + "use qtySectionByRange (assembly x region length) or exportSectionData instead",
           ["units"] = new Dictionary<string, object?>
           {
             ["horizontal"] = CivilObjectUtils.LinearUnits(database),
@@ -435,7 +444,8 @@ public static class SectionCommands
 
       var canonicalPath = FileBoundary.WriteAllTextAtomic(
         outputPath, csv.ToString(), Encoding.UTF8, overwrite, ".csv");
-      return new Dictionary<string, object?>
+      // 2026-12-12 P1: 回读文件本体 —— 存在、非空，且行数必须覆盖 rowsWritten。
+      var result = new Dictionary<string, object?>
       {
         ["alignmentName"] = alignment.Name,
         ["sampleLineGroupName"] = group.Name,
@@ -444,6 +454,31 @@ public static class SectionCommands
         ["includeElevations"] = includeElevations,
         ["units"] = CivilObjectUtils.LinearUnits(database),
       };
+      try
+      {
+        var fi = new System.IO.FileInfo(canonicalPath);
+        if (!fi.Exists)
+        {
+          result["verified"] = false;
+          result["verificationDetail"] = "export file was not found on disk: " + canonicalPath;
+        }
+        else
+        {
+          var lines = System.IO.File.ReadAllLines(canonicalPath).Length;
+          var dataLines = Math.Max(0, lines - 1);   // 减去表头
+          var ok = fi.Length > 0 && (rowsWritten == 0 || dataLines >= rowsWritten);
+          result["verified"] = ok;
+          result["fileBytes"] = fi.Length;
+          result["fileDataLines"] = dataLines;
+          if (!ok) result["verificationDetail"] = $"file has {dataLines} data lines but rowsWritten={rowsWritten}";
+        }
+      }
+      catch (System.Exception vex)
+      {
+        result["verified"] = false;
+        result["verificationDetail"] = "file check failed: " + vex.GetType().Name;
+      }
+      return result;
     });
   }
 
@@ -462,16 +497,18 @@ public static class SectionCommands
       throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"No sample line groups exist for alignment '{alignment.Name}'.");
     }
 
+    var names = new List<string?>();
     foreach (ObjectId groupId in groupIds)
     {
       var group = CivilObjectUtils.GetRequiredObject<SampleLineGroup>(transaction, groupId, OpenMode.ForRead);
+      names.Add(group.Name);
       if (string.Equals(group.Name, sampleLineGroupName, StringComparison.OrdinalIgnoreCase))
       {
         return group;
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Sample line group '{sampleLineGroupName}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Sample line group", sampleLineGroupName, names));
   }
 
   private static IEnumerable<SampleLineGroup> ListSampleLineGroups(Alignment alignment, Transaction transaction, string? sampleLineGroupName = null)

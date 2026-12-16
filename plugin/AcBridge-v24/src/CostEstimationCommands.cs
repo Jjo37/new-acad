@@ -77,7 +77,8 @@ public static class CostEstimationCommands
       var canonicalOutputPath = FileBoundary.WriteAllTextAtomic(
         outputPath, csvContent, Encoding.UTF8, overwrite, ".csv");
 
-      return new Dictionary<string, object?>
+      // 2026-12-12 P1: 导出必须回读文件本体（存在 + 字节数），不仅是一个 exported:true。
+      var result = new Dictionary<string, object?>
       {
         ["outputPath"] = canonicalOutputPath,
         ["lineItemCount"] = quantityLines.Count,
@@ -85,6 +86,22 @@ public static class CostEstimationCommands
         ["quantityLines"] = quantityLines,
         ["exported"] = true,
       };
+      try
+      {
+        var fi = new System.IO.FileInfo(canonicalOutputPath);
+        var exists = fi.Exists;
+        var bytes = exists ? fi.Length : 0;
+        result["verified"] = exists && bytes > 0;
+        result["fileBytes"] = bytes;
+        if (!exists) result["verificationDetail"] = "export file was not found on disk: " + canonicalOutputPath;
+        else if (bytes == 0) result["verificationDetail"] = "export file exists but is empty: " + canonicalOutputPath;
+      }
+      catch (System.Exception vex)
+      {
+        result["verified"] = false;
+        result["verificationDetail"] = "file check failed: " + vex.GetType().Name;
+      }
+      return result;
     });
   }
 

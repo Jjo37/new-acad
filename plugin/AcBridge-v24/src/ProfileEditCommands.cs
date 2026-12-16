@@ -21,12 +21,23 @@ public static class ProfileEditCommands
     var station = PluginRuntime.GetRequiredDouble(parameters, "station");
     var elevation = PluginRuntime.GetRequiredDouble(parameters, "elevation");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
       var profile = CivilObjectUtils.FindProfileByName(alignment, transaction, profileName, OpenMode.ForWrite);
 
-      profile.PVIs.AddPVI(station, elevation);
+      try
+      {
+        profile.PVIs.AddPVI(station, elevation);
+      }
+      catch (ArgumentException aex)
+      {
+        // 2026-12-12 真机：空 layout profile（start=end=0）加 PVI 抛 ArgumentException，
+        // 旧路径把它当 INTERNAL_ERROR（“插件崩了”）。实际是“超出 profile 范围”。
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"station {station} is outside profile '{profile.Name}' (start={profile.StartingStation:F3}, end={profile.EndingStation:F3}). " +
+          "A layout profile from createLayoutProfile has zero length until geometry is added - create one from a surface first. Detail: " + aex.Message);
+      }
 
       return new Dictionary<string, object?>
       {
@@ -36,6 +47,38 @@ public static class ProfileEditCommands
         ["elevation"] = elevation,
         ["success"] = true,
       };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 该桩号/高程的变坡点真的存在。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, vtx, alignmentName);
+      var profile = CivilObjectUtils.FindProfileByName(alignment, vtx, profileName, OpenMode.ForRead);
+      var pvi = FindPviNearStation(profile.PVIs, station);
+      var countSeen = profile.PVIs.Count;
+      // 2026-12-12 实测：layout profile 刚加完第一个 PVI，ForRead 句柄上的 PVIs 可能还没刷新。
+      // 用 ForWrite 句柄再读一次（验证事务不提交，改了也不会落盘）。
+      if (pvi == null)
+      {
+        try
+        {
+          var writeProfile = CivilObjectUtils.FindProfileByName(alignment, vtx, profileName, OpenMode.ForWrite);
+          var pvi2 = FindPviNearStation(writeProfile.PVIs, station);
+          if (pvi2 != null) { pvi = pvi2; countSeen = writeProfile.PVIs.Count; }
+        }
+        catch { /* 回退路径失败不影响主结论 */ }
+      }
+      var found = pvi != null
+                  && MutationEvidence.Near(pvi.Station, station, 0.01)
+                  && MutationEvidence.Near(pvi.Elevation, elevation, 1e-3);
+      return MutationEvidence.Mark(dict, found,
+        found ? null : $"no matching PVI (count={countSeen})",
+        new Dictionary<string, object?>
+        {
+          ["actualPviCount"] = countSeen,
+          ["actualStation"] = pvi?.Station,
+          ["actualElevation"] = pvi?.Elevation,
+        });
     });
   }
 
@@ -79,7 +122,7 @@ public static class ProfileEditCommands
 
     var ordered = items.OrderBy(x => x.Station).ToList();
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
       var profile = CivilObjectUtils.FindProfileByName(alignment, transaction, profileName, OpenMode.ForWrite);
@@ -136,6 +179,31 @@ public static class ProfileEditCommands
         ["curves"] = curves,
         ["success"] = true,
       };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 逐个回读 —— 每个请求的 (station, elevation) 都要能找到对应 PVI。
+      //   verified 只在**全部命中**时为 true；部分命中要如实报 missing。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, vtx, alignmentName);
+      var profile = CivilObjectUtils.FindProfileByName(alignment, vtx, profileName, OpenMode.ForRead);
+      var matched = 0;
+      var missing = new List<string>();
+      foreach (var (station, elevation, _) in ordered)
+      {
+        var pvi = FindPviNearStation(profile.PVIs, station);
+        if (pvi != null && MutationEvidence.Near(pvi.Station, station, 0.01) && MutationEvidence.Near(pvi.Elevation, elevation, 1e-3)) matched++;
+        else missing.Add(station.ToString("F3"));
+      }
+      var verified = missing.Count == 0 && matched == ordered.Count;
+      return MutationEvidence.Mark(dict, verified,
+        verified ? null : "missing stations: " + string.Join(",", missing),
+        new Dictionary<string, object?>
+        {
+          ["actualMatched"] = matched,
+          ["actualMissing"] = missing,
+          ["actualPviCount"] = profile.PVIs.Count,
+        });
     });
   }
 
@@ -220,9 +288,8 @@ public static class ProfileEditCommands
     var grade = PluginRuntime.GetRequiredDouble(parameters, "grade");
 
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
-      $"Cannot set grade {grade} on profile entity {entityIndex} in '{profileName}': ProfileTangent.Grade is read-only in the Civil 3D 2026 .NET API. " +
-      "Edit the adjoining PVIs instead.");
+      "CIVIL3D.NOT_SUPPORTED",
+      $"profileSetGrade cannot set grade {grade} on profile entity {entityIndex} in '{profileName}': ProfileTangent.Grade is read-only in the Civil 3D 2026 .NET API. Edit the adjoining PVIs instead (profileAddPvi / profileAddPvis).");
   }
 
   // ─── profileGetElevation ──────────────────────────────────────────────────

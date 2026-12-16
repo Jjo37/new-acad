@@ -58,6 +58,9 @@ public static class QuantityCommands
         ["net2dArea"] = null,
         ["units"] = CivilObjectUtils.VolumeUnits(database),
         ["note"] = "Volumes are exact Civil 3D TinVolumeSurface results. The managed volume-properties API does not expose a net 2D area.",
+        ["emptyReason"] = (volumeProperties.UnadjustedCutVolume + volumeProperties.UnadjustedFillVolume) == 0
+          ? "the two surfaces produce zero cut and zero fill (they may not overlap, or their elevations are identical)"
+          : null,
       };
     });
   }
@@ -68,7 +71,11 @@ public static class QuantityCommands
 
   public static Task<object?> QtyPipeNetworkLengthsAsync(JsonObject? parameters)
   {
-    var name = PluginRuntime.GetRequiredString(parameters, "name");
+    // 2026-12-12: 全库其它管网方法都用 networkName，这里只认 name —— 客户 AI 按习惯传 networkName 会拿到
+    // "Missing required parameter 'name'"。两个名字都认（与 deleteParcel 的兼容做法一致）。
+    var name = PluginRuntime.GetOptionalString(parameters, "name")
+      ?? PluginRuntime.GetOptionalString(parameters, "networkName")
+      ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "qtyPipeNetworkLengths requires 'name' (alias: 'networkName').");
     var groupBySize = PluginRuntime.GetOptionalBool(parameters, "groupBySize") ?? false;
     var groupByMaterial = PluginRuntime.GetOptionalBool(parameters, "groupByMaterial") ?? false;
 
@@ -124,15 +131,19 @@ public static class QuantityCommands
         .OrderByDescending(d => d["length"])
         .ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["networkName"] = name,
         ["totalLength"] = totalLength,
         ["pipeCount"] = pipeCount,
+        ["count"] = breakdownList.Count,
         ["breakdown"] = breakdownList,
         ["units"] = linearUnits,
         ["diameterUnit"] = diameterUnit,
       };
+      // 2026-12-12 P1: 量算结果为空时要说清“管网里没管”，而不是一个 0 长度让人误以为量出了结果。
+      if (pipeCount == 0) result["emptyReason"] = "pipe network '" + name + "' has no pipes";
+      return result;
     });
   }
 
@@ -142,7 +153,10 @@ public static class QuantityCommands
 
   public static Task<object?> QtyPressureNetworkLengthsAsync(JsonObject? parameters)
   {
-    var name = PluginRuntime.GetRequiredString(parameters, "name");
+    // 2026-12-12: 同 qtyPipeNetworkLengths —— 兼容 networkName。
+    var name = PluginRuntime.GetOptionalString(parameters, "name")
+      ?? PluginRuntime.GetOptionalString(parameters, "networkName")
+      ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "qtyPressureNetworkLengths requires 'name' (alias: 'networkName').");
     var groupBySize = PluginRuntime.GetOptionalBool(parameters, "groupBySize") ?? false;
     var groupByMaterial = PluginRuntime.GetOptionalBool(parameters, "groupByMaterial") ?? false;
 

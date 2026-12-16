@@ -30,7 +30,11 @@ public static class GradingCommands
         .Select(g => ToGradingGroupSummary(g, transaction))
         .ToList();
 
-      return new Dictionary<string, object?> { ["groups"] = groups };
+      var result = new Dictionary<string, object?> { ["groups"] = groups, ["count"] = groups.Count };
+      // 2026-12-12 真机：Grading-7 里确实有放坡，但托管 API 拿不到 GradingGroups 集合 → 空列表必须说清原因，
+      // 否则调用方会以为“图里没有放坡”。
+      if (groups.Count == 0) result["emptyReason"] = "no grading group is exposed by this build's managed API (Site/CivilDocument have no GradingGroups member); gradings may still exist in the drawing - create them with Grading Creation Tools and inspect them in the UI";
+      return result;
     });
   }
 
@@ -59,7 +63,7 @@ public static class GradingCommands
     var description = PluginRuntime.GetOptionalString(parameters, "description") ?? string.Empty;
     var useProjection = PluginRuntime.GetOptionalBool(parameters, "useProjection") ?? false;
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var siteIds = civilDoc.GetSiteIds().Cast<ObjectId>();
       var firstSiteId = siteIds.FirstOrDefault();
@@ -72,6 +76,15 @@ public static class GradingCommands
       var siteObj = transaction.GetObject(firstSiteId, OpenMode.ForRead);
       var gradingGroups = Civil3DCompatibility.GetPropertyValue(siteObj, "GradingGroups");
 
+      // 2026-12-12 真机（Grading-7 副本）：Site 的公共成员只有 GetAlignmentIds/GetParcelIds/GetFeatureLineIds，
+      // 既没有 GradingGroups 属性也没有 Add；CivilDocument 同样没有。离线元数据也找不到公开集合类型。
+      // 不再冒充“内部错误”，改为如实说不支持 + 指路。
+      if (gradingGroups == null)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.NOT_SUPPORTED",
+          "createGradingGroup is not supported by this Civil 3D build's managed API: Site exposes no GradingGroups member and neither does CivilDocument (checked against 25.0.58 metadata and on a drawing that does contain gradings). Create grading groups with the Grading Creation Tools in the Civil 3D UI, then read them with listGradings.");
+      }
+
       // Try Add(name, useProjection) or Add(name)
       object? newGroupId = null;
       if (!Civil3DCompatibility.TryInvokeMethod(gradingGroups, "Add", out newGroupId, name, useProjection))
@@ -79,7 +92,8 @@ public static class GradingCommands
 
       if (newGroupId == null)
       {
-        throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", "Failed to create grading group — Add method not found.");
+        throw new JsonRpcDispatchException("CIVIL3D.NOT_SUPPORTED",
+          "createGradingGroup is not supported by this build's managed API: the grading group collection exposes no Add method. Use the Grading Creation Tools in Civil 3D instead.");
       }
 
       var newGroupObjectId = (ObjectId)newGroupId;
@@ -94,6 +108,18 @@ public static class GradingCommands
         ["description"] = description,
         ["created"] = true,
       };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 放坡组按名字真的能找到（以前只回 created:true + handle）。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      DBObject? found = null;
+      try { found = FindGradingGroupByName(civilDoc, vtx, name, OpenMode.ForRead); } catch { found = null; }
+      var actualName = found == null ? null : CivilObjectUtils.GetName(found);
+      var ok = found != null && string.Equals(actualName, name, StringComparison.OrdinalIgnoreCase);
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "grading group '" + name + "' is not resolvable after commit",
+        new Dictionary<string, object?> { ["actualName"] = actualName });
     });
   }
 
@@ -156,25 +182,14 @@ public static class GradingCommands
     var name = PluginRuntime.GetRequiredString(parameters, "name");
     var surfaceName = PluginRuntime.GetOptionalString(parameters, "surfaceName");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
-    {
-      var group = FindGradingGroupByName(civilDoc, transaction, name, OpenMode.ForWrite);
-
-      // CreateSurface() or CreateSurface(surfaceName) depending on API version
-      object? resultId;
-      var invoked = surfaceName != null
-        ? Civil3DCompatibility.TryInvokeMethod(group, "CreateSurface", out resultId, surfaceName)
-        : Civil3DCompatibility.TryInvokeMethod(group, "CreateSurface", out resultId);
-      if (!invoked)
-        throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", "CreateSurface method not found on grading group.");
-
-      return new Dictionary<string, object?>
-      {
-        ["groupName"] = name,
-        ["surfaceCreated"] = true,
-        ["surfaceObjectId"] = resultId?.ToString(),
-      };
-    });
+    // 2026-12-15 真机（Grading-7 副本）：托管 API 拿不到 GradingGroups 集合
+    // （Site/CivilDocument 都没有该成员，见 listGradingGroups 的 emptyReason）→ 按名字找组永远找不到。
+    // 不再假装能改，如实 NOT_SUPPORTED 并指路。
+    throw new JsonRpcDispatchException(
+      "CIVIL3D.NOT_SUPPORTED",
+      $"createSurfaceFromGradingGroup cannot resolve grading group '{name}': this Civil 3D build's managed API exposes no GradingGroups collection (Site/CivilDocument have no such member), so the group behind {name} cannot be located"
+      + (string.IsNullOrWhiteSpace(surfaceName) ? "." : $" and no '{surfaceName}' surface was created.")
+      + " Use the Grading Creation Tools / Toolspace to create the surface from the grading group; no surface was created by this call.");
   }
 
   // -------------------------------------------------------------------------
@@ -192,11 +207,14 @@ public static class GradingCommands
         .Select(g => ToGradingSummary(g))
         .ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["groupName"] = groupName,
         ["gradings"] = gradings,
+        ["count"] = gradings.Count,
       };
+      if (gradings.Count == 0) result["emptyReason"] = "grading group '" + groupName + "' exists but contains no grading";
+      return result;
     });
   }
 
@@ -352,7 +370,9 @@ public static class GradingCommands
         }
       }
 
-      return new Dictionary<string, object?> { ["criteriaList"] = criteriaList };
+      var result = new Dictionary<string, object?> { ["criteriaList"] = criteriaList, ["count"] = criteriaList.Count };
+      if (criteriaList.Count == 0) result["emptyReason"] = "no grading criteria set in this drawing (GradingCriteriaSets is empty or not exposed by this build)";
+      return result;
     });
   }
 
@@ -368,10 +388,13 @@ public static class GradingCommands
         .Select(featureLine => ToFeatureLineSummary(featureLine, transaction))
         .ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["featureLines"] = featureLines,
+        ["count"] = featureLines.Count,
       };
+      if (featureLines.Count == 0) result["emptyReason"] = "no feature line in this drawing";
+      return result;
     });
   }
 
@@ -537,6 +560,7 @@ public static class GradingCommands
     string name,
     OpenMode mode)
   {
+    var names = new List<string?>();
     foreach (ObjectId siteId in civilDoc.GetSiteIds())
     {
       var siteObj = transaction.GetObject(siteId, OpenMode.ForRead);
@@ -545,7 +569,9 @@ public static class GradingCommands
       foreach (var groupId in CivilObjectUtils.ToObjectIds(gradingGroups))
       {
         var groupObj = transaction.GetObject(groupId, OpenMode.ForRead);
-        if (string.Equals(CivilObjectUtils.GetName(groupObj), name, StringComparison.OrdinalIgnoreCase))
+        var gName = CivilObjectUtils.GetName(groupObj);
+        names.Add(gName);
+        if (string.Equals(gName, name, StringComparison.OrdinalIgnoreCase))
         {
           return mode == OpenMode.ForWrite
             ? transaction.GetObject(groupId, OpenMode.ForWrite)
@@ -554,7 +580,7 @@ public static class GradingCommands
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Grading group '{name}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Grading group", name, names));
   }
 
   private static IEnumerable<DBObject> GetGradingsFromGroup(DBObject group, Transaction transaction)
@@ -601,19 +627,30 @@ public static class GradingCommands
     if (btr == null) return null;
 
     var featureLineTypeName = "Autodesk.Civil.DatabaseServices.FeatureLine";
+    // 2026-12-12: 未命名要素线只能靠 handle 寻址 —— 接受 "1234" / "#1234" 两种写法。
+    var wantsHandle = name.StartsWith("#", StringComparison.Ordinal)
+      || (name.Length >= 2 && name.All(c => Uri.IsHexDigit(c)));
+    var handleKey = name.StartsWith("#", StringComparison.Ordinal) ? name.Substring(1) : name;
+    var names = new List<string?>();
     foreach (ObjectId id in btr)
     {
       var obj = transaction.GetObject(id, OpenMode.ForRead);
       if (obj.GetType().FullName == featureLineTypeName)
       {
         var objName = CivilObjectUtils.GetName(obj);
-        if (string.Equals(objName, name, StringComparison.OrdinalIgnoreCase))
+        names.Add(objName);
+        if (!string.IsNullOrWhiteSpace(objName) && string.Equals(objName, name, StringComparison.OrdinalIgnoreCase))
+        {
+          return obj;
+        }
+        if (wantsHandle && string.Equals(CivilObjectUtils.GetHandle(obj as DBObject), handleKey, StringComparison.OrdinalIgnoreCase))
         {
           return obj;
         }
       }
     }
-    return null;
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
+      CivilObjectUtils.NotFoundHint("Feature line", name, names) + " Unnamed feature lines can be addressed as '#handle'.");
   }
 
   private static ObjectId FindGradingCriteriaId(
@@ -622,6 +659,7 @@ public static class GradingCommands
     string criteriaName)
   {
     var criteriaSets = Civil3DCompatibility.GetPropertyValue(civilDoc, "GradingCriteriaSets");
+    var names = new List<string?>();
 
     foreach (var setId in CivilObjectUtils.ToObjectIds(criteriaSets))
     {
@@ -632,14 +670,16 @@ public static class GradingCommands
       foreach (var criteriaId in CivilObjectUtils.ToObjectIds(criteriaIds))
       {
         var criteriaObj = transaction.GetObject(criteriaId, OpenMode.ForRead);
-        if (string.Equals(CivilObjectUtils.GetName(criteriaObj), criteriaName, StringComparison.OrdinalIgnoreCase))
+        var cName = CivilObjectUtils.GetName(criteriaObj);
+        names.Add(cName);
+        if (string.Equals(cName, criteriaName, StringComparison.OrdinalIgnoreCase))
         {
           return criteriaId;
         }
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Grading criteria '{criteriaName}' not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Grading criteria", criteriaName, names));
   }
 
   private static Dictionary<string, object?> ToGradingGroupSummary(DBObject group, Transaction transaction)
@@ -694,10 +734,16 @@ public static class GradingCommands
 
   private static Dictionary<string, object?> ToFeatureLineSummary(DBObject featureLine, Transaction transaction)
   {
+    var flName = CivilObjectUtils.GetName(featureLine);
+    var flHandle = CivilObjectUtils.GetHandle(featureLine);
+    var unnamed = string.IsNullOrWhiteSpace(flName);
+    // 2026-12-12 真机：Grading-7 里的要素线 name 全是空串，AI 拿不到可寻址名 → 给一个稳定的 displayName。
     return new Dictionary<string, object?>
     {
-      ["name"] = CivilObjectUtils.GetName(featureLine),
-      ["handle"] = CivilObjectUtils.GetHandle(featureLine),
+      ["name"] = unnamed ? null : flName,
+      ["displayName"] = unnamed ? ("#" + flHandle) : flName,
+      ["handle"] = flHandle,
+      ["unnamed"] = unnamed,
       ["layer"] = CivilObjectUtils.GetStringProperty(featureLine, "Layer"),
       ["style"] = GetFeatureLineStyleName(featureLine, transaction),
     };

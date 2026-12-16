@@ -19,7 +19,7 @@ public static class CivilExecution
   private static readonly object BusyLock = new();                 // busy 状态互斥（定时器/清除竞态保护）
   private static CancellationTokenSource? HostBusyTimerCts = null; // 置位时挂的恢复定时器
 
-  public static async Task<T> ExecuteCoreAsync<T>(Func<Document, Database, Transaction, T> action, bool write, bool polluteOnTimeout = true, int? timeoutOverrideSeconds = null)
+  public static async Task<T> ExecuteCoreAsync<T>(Func<Document, Database, Transaction, T> action, bool write, bool polluteOnTimeout = true, int? timeoutOverrideSeconds = null, Func<Database, Transaction, T, T>? afterCommitVerify = null)
   {
     return await ExecuteSerializedAsync(async () =>
     {
@@ -50,6 +50,21 @@ public static class CivilExecution
           if (write)
           {
             transaction.Commit();
+
+            // 2026-12-12 P1: 提交后回读自证（新事务、只读、绝不提交）。
+            // 验证自身抛异常不得影响已提交的写操作 —— 只记日志，结果体保持原样（宁可 unknown，不谎报失败）。
+            if (afterCommitVerify != null)
+            {
+              try
+              {
+                using var verifyTx = database.TransactionManager.StartTransaction();
+                result = afterCommitVerify(database, verifyTx, result!);
+              }
+              catch (Exception vex)
+              {
+                PluginLog.Warn("Verify", "after-commit verification skipped: " + vex.GetType().Name + ": " + vex.Message);
+              }
+            }
           }
         }
         catch (Exception ex)
@@ -136,6 +151,10 @@ public static class CivilExecution
   public static Task<T> ExecuteAsync<T>(Func<Document, CivilDocument, Database, Transaction, T> action, bool write)
     => ExecuteCoreAsync((doc, database, transaction) => action(doc, CivilSupport.RequireDocument(), database, transaction), write);
 
+  /// <summary>2026-12-12 P1: Civil 上下文 + 提交后回读（实现里用 CivilSupport.RequireDocument() 拿 CivilDocument）。</summary>
+  public static Task<T> WriteVerifiedAsync<T>(Func<Document, CivilDocument, Database, Transaction, T> action, Func<Database, Transaction, T, T> afterCommitVerify)
+    => ExecuteCoreAsync((doc, database, transaction) => action(doc, CivilSupport.RequireDocument(), database, transaction), true, afterCommitVerify: afterCommitVerify);
+
   public static Task<T> ExecuteAsync<T>(Func<Document, Database, Transaction, T> action, bool write)
     => ExecuteCoreAsync(action, write);
 
@@ -152,6 +171,14 @@ public static class CivilExecution
 
   public static Task<T> WriteAsync<T>(Func<Document, Database, Transaction, T> action)
     => ExecuteCoreAsync(action, true);
+
+  /// <summary>
+  /// 2026-12-12 P1: 带提交后回读的写操作。afterCommitVerify 在**同一文档锁内、新事务里**执行，
+  /// 用来把「写成功了没有」从「handler 没抛异常」变成「回读到的值对得上」。
+  /// 验证只读、不提交；验证自身失败不抛异常（写已经提交，不能谎报失败）。
+  /// </summary>
+  public static Task<T> WriteVerifiedAsync<T>(Func<Document, Database, Transaction, T> action, Func<Database, Transaction, T, T> afterCommitVerify)
+    => ExecuteCoreAsync(action, true, afterCommitVerify: afterCommitVerify);
 
   /// <summary>
   /// 2026-12-04: 保存这类"一步就要几十秒"的写操作专用（52 MB 图 SaveAs 实测 ~40s）。
@@ -295,10 +322,14 @@ public static class CivilExecution
   public static Task<T> WriteViaIdleAsync<T>(Func<Document, CivilDocument, Database, Transaction, T> action)
     => ExecuteViaIdleAsync(action, true);
 
+  /// <summary>2026-12-12 P1: Idle 通道 + 提交后回读（廊道这类重生操作专用）。</summary>
+  public static Task<T> WriteViaIdleVerifiedAsync<T>(Func<Document, CivilDocument, Database, Transaction, T> action, Func<Database, Transaction, T, T> afterCommitVerify)
+    => ExecuteViaIdleAsync(action, true, afterCommitVerify);
+
   public static Task<T> ReadViaIdleAsync<T>(Func<Document, CivilDocument, Database, Transaction, T> action)
     => ExecuteViaIdleAsync(action, false);
 
-  private static async Task<T> ExecuteViaIdleAsync<T>(Func<Document, CivilDocument, Database, Transaction, T> action, bool write)
+  private static async Task<T> ExecuteViaIdleAsync<T>(Func<Document, CivilDocument, Database, Transaction, T> action, bool write, Func<Database, Transaction, T, T>? afterCommitVerify = null)
   {
     try { PluginLog.Info("Exec", "ViaIdle enter (write=" + write + ")"); } catch { }
     return await ExecuteSerializedAsync(async () =>
@@ -326,6 +357,19 @@ public static class CivilExecution
             try { PluginLog.Info("Exec", "ViaIdle action done in " + sw.ElapsedMilliseconds + "ms, committing"); } catch { }
             transaction.Commit();
             try { PluginLog.Info("Exec", "ViaIdle commit done in " + sw.ElapsedMilliseconds + "ms"); } catch { }
+            // 2026-12-12 P1: 提交后回读（新事务、只读、不提交）。失败不影响已提交结果。
+            if (afterCommitVerify != null)
+            {
+              try
+              {
+                using var verifyTx = database.TransactionManager.StartTransaction();
+                result = afterCommitVerify(database, verifyTx, result!);
+              }
+              catch (Exception vex)
+              {
+                try { PluginLog.Warn("Verify", "idle after-commit verification skipped: " + vex.GetType().Name + ": " + vex.Message); } catch { }
+              }
+            }
           }
           tcs.TrySetResult(result);
         }

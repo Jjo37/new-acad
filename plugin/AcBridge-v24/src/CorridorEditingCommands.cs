@@ -53,12 +53,17 @@ public static class CorridorEditingCommands
         });
       }
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["corridorName"] = corridorName,
         ["baselineIndex"] = baselineIndex,
         ["regions"] = results,
+        ["count"] = results.Count,
       };
+      if (results.Count == 0) result["emptyReason"] = regionIndex.HasValue
+        ? "baseline " + baselineIndex + " has no region with index " + regionIndex.Value + " (" + regions.Count + " region(s) on this baseline)"
+        : "baseline " + baselineIndex + " has no region (the corridor has no region on this baseline)";
+      return result;
     });
   }
 
@@ -74,7 +79,10 @@ public static class CorridorEditingCommands
     var targetsNode = PluginRuntime.GetParameter(parameters, "targets") as JsonArray
       ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "targets array is required.");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    var mappingRequested = 0;
+    var requestedMappings = new List<(string Parameter, string Target)>();
+
+    return CivilExecution.WriteViaIdleVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, transaction, corridorName, OpenMode.ForWrite);
       var baseline = GetBaseline(corridor, baselineIndex);
@@ -85,6 +93,8 @@ public static class CorridorEditingCommands
 
       var region = baseline.BaselineRegions[regionIndex];
       var appliedCount = 0;
+      mappingRequested = 0;
+      var targetInfos = region.GetTargets();
 
       foreach (var targetNode in targetsNode)
       {
@@ -94,17 +104,33 @@ public static class CorridorEditingCommands
         var targetName = t["targetName"]?.GetValue<string>();
         if (string.IsNullOrWhiteSpace(paramName) || string.IsNullOrWhiteSpace(targetType) || string.IsNullOrWhiteSpace(targetName)) continue;
 
-        // Find the Civil 3D object to use as target
         var targetId = ResolveTargetObjectId(civilDoc, transaction, targetType!, targetName!);
         if (targetId == null)
           throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
             $"Target object '{targetName}' of type '{targetType}' was not found.");
 
-        // Apply target mapping via reflection on the region's target collection
-        var applied = ApplyTargetMapping(region, paramName!, targetType!, targetId.Value);
-        if (applied) appliedCount++;
+        mappingRequested++;
+        SubassemblyTargetInfo? match = null;
+        foreach (SubassemblyTargetInfo info in targetInfos)
+        {
+          if (string.Equals(info.LogicalName, paramName, StringComparison.OrdinalIgnoreCase)
+              || string.Equals(info.DisplayName, paramName, StringComparison.OrdinalIgnoreCase))
+          { match = info; break; }
+        }
+        if (match == null) continue;
+        // 2026-12-14 真机：给 TargetIds 赋一个全新集合后 SetTargets，读回来是空的（值没落库）。
+        // 改成就地清空再 Add（TargetIds 返回活集合），能不能落库仍以读侧为准。
+        var ids = match.TargetIds;
+        ids.Clear();
+        ids.Add(targetId.Value);
+        requestedMappings.Add((paramName!, targetName!));
+        appliedCount++;
       }
 
+      if (appliedCount > 0)
+      {
+        region.SetTargets(targetInfos);
+      }
       // Rebuild corridor to apply changes
       corridor.Rebuild();
 
@@ -116,6 +142,39 @@ public static class CorridorEditingCommands
         ["targetsApplied"] = appliedCount,
         ["message"] = $"Applied {appliedCount} target mapping(s) and rebuilt corridor '{corridorName}'.",
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, vtx, corridorName, OpenMode.ForRead);
+      var baseline = GetBaseline(corridor, baselineIndex);
+      var applied = dict.TryGetValue("targetsApplied", out var av) && av is int a1 ? a1 : -1;
+      if (applied != mappingRequested || regionIndex >= baseline.BaselineRegions.Count)
+        return MutationEvidence.Mark(dict, false,
+          "applied " + applied + " of " + mappingRequested + " requested mappings, regionCount=" + baseline.BaselineRegions.Count,
+          new Dictionary<string, object?> { ["actualTargetsApplied"] = applied, ["targetsRequested"] = mappingRequested });
+
+      // 2026-12-14 真机：写得进去不代表存得下去 —— 必须读回来对名字。
+      var regionAfter = baseline.BaselineRegions[regionIndex];
+      var readback = ReadTargetMappings(regionAfter, vtx);
+      var mismatched = new List<string>();
+      foreach (var want in requestedMappings)
+      {
+        var got = readback.FirstOrDefault(m => string.Equals(m["parameterName"] as string, want.Parameter, StringComparison.OrdinalIgnoreCase));
+        var gotName = got != null ? got["targetName"] as string : null;
+        if (!string.Equals(gotName, want.Target, StringComparison.OrdinalIgnoreCase))
+          mismatched.Add(want.Parameter + " -> " + (gotName ?? "(none)") + " (wanted " + want.Target + ")");
+      }
+      var persisted = mismatched.Count == 0;
+      return MutationEvidence.Mark(dict, persisted,
+        persisted ? null : "the mapping was written but does not read back: " + string.Join("; ", mismatched)
+          + ". This build can set corridor targets but cannot confirm them; treat the mapping as unverified.",
+        new Dictionary<string, object?>
+        {
+          ["actualTargetsApplied"] = applied,
+          ["targetsRequested"] = mappingRequested,
+          ["actualTargetsPersisted"] = persisted,
+        });
     });
   }
 
@@ -165,10 +224,11 @@ public static class CorridorEditingCommands
     var frequencyAtKneePoints = PluginRuntime.GetOptionalDouble(parameters, "frequencyAtKneePoints") ?? frequency;
 
     // 2026-09-28 D3: 走再生护栏（App.Idle 路径，见 CivilExecution.RegeneratingOperations）
-    return CivilExecution.WriteViaIdleAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteViaIdleVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, transaction, corridorName, OpenMode.ForWrite);
       var baseline = GetBaseline(corridor, baselineIndex);
+      var beforeRegionCount = baseline.BaselineRegions.Count;
 
       // Find the assembly
       ObjectId assemblyId = ObjectId.Null;
@@ -189,13 +249,25 @@ public static class CorridorEditingCommands
       var regionName = PluginRuntime.GetOptionalString(parameters, "regionName")
         ?? $"Region-{baseline.BaselineRegions.Count + 1}";
       BaselineRegion newRegion;
-      if (endStation > startStation)
+      try
       {
-        newRegion = baseline.BaselineRegions.Add(regionName, assemblyId, startStation, endStation);
+        if (endStation > startStation)
+        {
+          newRegion = baseline.BaselineRegions.Add(regionName, assemblyId, startStation, endStation);
+        }
+        else
+        {
+          newRegion = baseline.BaselineRegions.Add(regionName, assemblyId);
+        }
       }
-      else
+      catch (ArgumentException aex)
       {
-        newRegion = baseline.BaselineRegions.Add(regionName, assemblyId);
+        // 2026-12-12 真机：区间与已有区域重叠时抛 ArgumentException → 被当成 INTERNAL_ERROR。
+        var existing = new List<string>();
+        foreach (BaselineRegion r in baseline.BaselineRegions) existing.Add($"{r.Name}[{r.StartStation:F3}-{r.EndStation:F3}]");
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"Could not add region '{regionName}' ({startStation:F3}-{endStation:F3}): {aex.Message.TrimEnd('.')}. "
+          + "Existing regions: " + string.Join(", ", existing) + ". Pick a station range that does not overlap.");
       }
       // 2026-11-16 fix: frequency params were dead —— frequency / frequencyAtCurves /
       //   frequencyAtKneePoints 只读不用，廊道只在几何点建断面（弯道处可达数十米一个），
@@ -243,15 +315,34 @@ public static class CorridorEditingCommands
         ["endStation"] = actualEnd,
         ["frequencyAlongTangents"] = appliedTangent,
         ["frequencyAlongCurves"] = appliedCurve,
+        ["beforeRegionCount"] = beforeRegionCount,
         ["message"] = $"Region '{regionName}' added to corridor '{corridorName}' at stations {actualStart:F3}–{actualEnd:F3}.",
       };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 区域数量必须 +1，且目标区域名在列表里。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, vtx, corridorName, OpenMode.ForRead);
+      var baseline = GetBaseline(corridor, baselineIndex);
+      var afterCount = baseline.BaselineRegions.Count;
+      var before = dict.TryGetValue("beforeRegionCount", out var bc) && bc is int b ? b : -1;
+      var wantedName = dict.TryGetValue("regionName", out var rn) ? rn as string : null;
+      var foundRegion = false;
+      foreach (BaselineRegion r in baseline.BaselineRegions)
+      {
+        if (!string.IsNullOrEmpty(wantedName) && string.Equals(r.Name, wantedName, StringComparison.OrdinalIgnoreCase)) { foundRegion = true; break; }
+      }
+      var verified = before >= 0 && afterCount == before + 1 && foundRegion;
+      return MutationEvidence.Mark(dict, verified,
+        verified ? null : $"before={before}, after={afterCount}, regionFound={foundRegion}",
+        new Dictionary<string, object?> { ["actualRegionCount"] = afterCount, ["actualRegionFound"] = foundRegion });
     });
   }
 
   // -------------------------------------------------------------------------
   // createCorridor（2026-08-16 新增：路线+装配→廊道）
-  // -------------------------------------------------------------------------
-  // 25.0.58 反射确认 CorridorCollection.Add 重载：
+  // -------------------------------------------------------------------------  // 25.0.58 反射确认 CorridorCollection.Add 重载：
   //   Add(name, baselineName, alignmentId, profileId, regionName, assemblyId)  ← 一条龙
   //   Add(name, baselineName, alignmentId, profileId)
   //   Add(name, baselineName, featureLineId)
@@ -274,7 +365,7 @@ public static class CorridorEditingCommands
     var frequencyAtCurves = PluginRuntime.GetOptionalDouble(parameters, "frequencyAtCurves") ?? frequency;
 
     // 2026-09-28 D3: 走再生护栏（App.Idle 路径，见 CivilExecution.RegeneratingOperations）
-    return CivilExecution.WriteViaIdleAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteViaIdleVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       // 名称冲突检查
       foreach (ObjectId cid in civilDoc.CorridorCollection)
@@ -359,7 +450,7 @@ public static class CorridorEditingCommands
         // 用 5 参版本传 regionName+assemblyId（alignment 重载必须带 profile），所以无 profile 时先建空廊道再手动加区域
         corridorId = civilDoc.CorridorCollection.Add(corridorName);
         var corridor = CivilObjectUtils.GetRequiredObject<Corridor>(transaction, corridorId, OpenMode.ForWrite);
-        var baseline = corridor.Baselines.Add(baselineName, alignment.ObjectId, ObjectId.Null);
+        var baseline = AddBaselineWithoutProfile(corridor, baselineName, alignment.ObjectId, corridorName);
         var addedRegion = baseline.BaselineRegions.Add(regionName, assemblyId, startStation.Value, endStation.Value);
         ApplyRegionFrequency(addedRegion, frequency, frequencyAtCurves);
         corridor.Rebuild();
@@ -370,7 +461,7 @@ public static class CorridorEditingCommands
       {
         corridorId = civilDoc.CorridorCollection.Add(corridorName);
         var corridor = CivilObjectUtils.GetRequiredObject<Corridor>(transaction, corridorId, OpenMode.ForWrite);
-        var baseline = corridor.Baselines.Add(baselineName, alignment.ObjectId, ObjectId.Null);
+        var baseline = AddBaselineWithoutProfile(corridor, baselineName, alignment.ObjectId, corridorName);
         var addedRegion2 = baseline.BaselineRegions.Add(regionName, assemblyId);
         ApplyRegionFrequency(addedRegion2, frequency, frequencyAtCurves);
         corridor.Rebuild();
@@ -401,6 +492,27 @@ public static class CorridorEditingCommands
 
       return BuildCorridorResult(civilDoc, transaction, created, corridorName, alignmentName,
         assemblyName, profileName, surfaceName, styleName, startStation, endStation, regionName);
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 廊道确实有基线、有区域（空廊道不算建成）。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, vtx, corridorName, OpenMode.ForRead);
+      var baselineCount = 0;
+      var regionCount = 0;
+      foreach (Baseline baseline in corridor.Baselines)
+      {
+        baselineCount++;
+        regionCount += baseline.BaselineRegions.Count;
+      }
+      var verified = baselineCount >= 1 && regionCount >= 1;
+      return MutationEvidence.Mark(dict, verified,
+        verified ? null : $"baselineCount={baselineCount}, regionCount={regionCount}",
+        new Dictionary<string, object?>
+        {
+          ["actualBaselineCount"] = baselineCount,
+          ["actualRegionCount"] = regionCount,
+        });
     });
   }
 
@@ -640,6 +752,29 @@ public static class CorridorEditingCommands
     });
   }
 
+  /// <summary>
+  /// 2026-12-12 真机：无纵断面建廊道时，`Baselines.Add(name, alignmentId, ObjectId.Null)` 抛
+  /// "An ObjectId of Autodesk.Civil.DatabaseServices.Profile is expected" —— 第三参必须是真 Profile。
+  /// 先反射找 2 参重载；实在没有就如实告诉调用方先建纵断面。
+  /// </summary>
+  private static Baseline AddBaselineWithoutProfile(Corridor corridor, string baselineName, ObjectId alignmentId, string corridorName)
+  {
+    var collection = corridor.Baselines;
+    foreach (var mi in collection.GetType().GetMethods())
+    {
+      if (mi.Name != "Add") continue;
+      var ps = mi.GetParameters();
+      if (ps.Length == 2 && ps[0].ParameterType == typeof(string))
+      {
+        try { return (Baseline)mi.Invoke(collection, new object[] { baselineName, alignmentId })!; }
+        catch { /* 该重载不适用，继续找 */ }
+      }
+    }
+    throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+      $"createCorridor needs a profile for corridor '{corridorName}': with no profileName the baseline would have no vertical reference, "
+      + "and this Civil 3D build exposes no two-argument Baselines.Add. Create a profile (createLayoutProfile / createProfileFromSurface) and pass profileName.");
+  }
+
   private static Dictionary<string, object?> BuildCorridorResult(
     Autodesk.Civil.ApplicationServices.CivilDocument civilDoc,
     Transaction transaction,
@@ -683,11 +818,13 @@ public static class CorridorEditingCommands
     var regionIndex = PluginRuntime.GetRequiredInt(parameters, "regionIndex");
 
     // 2026-09-28 D3: 走再生护栏（App.Idle 路径，见 CivilExecution.RegeneratingOperations）
-    return CivilExecution.WriteViaIdleAsync<object?>((doc, civilDoc, database, transaction) =>
+        var regionsBeforeDelete = -1;
+    return CivilExecution.WriteViaIdleVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, transaction, corridorName, OpenMode.ForWrite);
       var baseline = GetBaseline(corridor, baselineIndex);
 
+      regionsBeforeDelete = baseline.BaselineRegions.Count;
       if (regionIndex < 0 || regionIndex >= baseline.BaselineRegions.Count)
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
           $"Region index {regionIndex} is out of range.");
@@ -713,6 +850,17 @@ public static class CorridorEditingCommands
         ["deletedEndStation"] = endStation,
         ["message"] = $"Region '{regionName}' deleted from corridor '{corridorName}'.",
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, vtx, corridorName, OpenMode.ForRead);
+      var baseline = GetBaseline(corridor, baselineIndex);
+      var after = baseline.BaselineRegions.Count;
+      var ok = regionsBeforeDelete >= 0 && after == regionsBeforeDelete - 1;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "region count is " + after + ", expected " + (regionsBeforeDelete - 1) + " (before " + regionsBeforeDelete + ")",
+        new Dictionary<string, object?> { ["actualRegionCount"] = after, ["regionsBefore"] = regionsBeforeDelete });
     });
   }
 
@@ -731,37 +879,40 @@ public static class CorridorEditingCommands
   private static List<Dictionary<string, object?>> ReadTargetMappings(
     BaselineRegion region, Transaction transaction)
   {
+    // 2026-12-14: 原来用反射读 ParameterName/TargetId —— 这两个属性在 25.0.58 上根本不存在，
+    // 于是 parameterName/targetName 全是 null（"有 11 个目标但一个也叫不出名字"）。
+    // 真实的托管 API 是 region.GetTargets() → SubassemblyTargetInfo{LogicalName, DisplayName,
+    // TargetType, TargetIds(ObjectIdCollection)}。
     var mappings = new List<Dictionary<string, object?>>();
-    var targetInfo = CivilObjectUtils.GetPropertyValue<object>(region, "Targets")
-      ?? CivilObjectUtils.InvokeMethod(region, "GetTargets");
-
-    if (targetInfo is System.Collections.IEnumerable targets)
+    SubassemblyTargetInfoCollection infos;
+    try { infos = region.GetTargets(); }
+    catch { return mappings; }
+    if (infos == null) return mappings;
+    foreach (SubassemblyTargetInfo info in infos)
     {
-      foreach (var t in targets)
+      var names = new List<string>();
+      string? primary = null;
+      try
       {
-        var paramName = CivilObjectUtils.GetStringProperty(t, "ParameterName")
-          ?? CivilObjectUtils.GetStringProperty(t, "Name");
-        var targetType = CivilObjectUtils.GetStringProperty(t, "TargetType")
-          ?? CivilObjectUtils.GetStringProperty(t, "Type");
-
-        var targetId = Civil3DCompatibility.GetPropertyValue<ObjectId?>(t, "TargetId")
-          ?? Civil3DCompatibility.GetPropertyValue<ObjectId?>(t, "ObjectId");
-        string? targetName = null;
-        if (targetId is ObjectId tid && !tid.IsNull)
+        foreach (ObjectId tid in info.TargetIds)
         {
-          var targetObj = transaction.GetObject(tid, OpenMode.ForRead);
-          targetName = CivilObjectUtils.GetName(targetObj);
+          if (tid.IsNull) continue;
+          var obj = transaction.GetObject(tid, OpenMode.ForRead);
+          var nm = CivilObjectUtils.GetName(obj);
+          if (!string.IsNullOrWhiteSpace(nm)) { names.Add(nm); if (primary == null) primary = nm; }
         }
-
-        mappings.Add(new Dictionary<string, object?>
-        {
-          ["parameterName"] = paramName,
-          ["targetType"] = targetType,
-          ["targetName"] = targetName,
-        });
       }
+      catch { }
+      mappings.Add(new Dictionary<string, object?>
+      {
+        ["parameterName"] = info.LogicalName,
+        ["displayName"] = info.DisplayName,
+        ["targetType"] = info.TargetType.ToString(),
+        ["targetName"] = primary,
+        ["targetNames"] = names,
+        ["subassemblyName"] = info.SubassemblyName,
+      });
     }
-
     return mappings;
   }
 

@@ -165,7 +165,7 @@ function loadKnowledgeIndex() {
 //   配置：config.json → knowledgeSources: ["D:\\规范库", {"path":"E:\\国标","label":"国标"}]（缺省=仅 user-knowledge/）
 const kb = require('./knowledge-sources.js');
 kb.configure({ cadCall });
-const loadUserKbIndex = () => kb.indexText(1000);
+const loadUserKbIndex = () => kb.indexText(2000);
 const ingestUserKnowledge = (signal) => kb.ingestAll(signal);
 const searchUserKnowledge = (args) => kb.search(args);
 
@@ -385,7 +385,7 @@ const KNOWLEDGE_TOOLS = [
     type: 'function',
     function: {
       name: 'ingestKnowledge',
-      description: '整理「用户知识库」：按 config.json 的 knowledgeSources 扫描（多源、**只读引用**，缺省为 user-knowledge/）md/txt/csv/json/log/docx/doc/xlsx/xls/pptx/pdf，抽取文本→写缓存→重建索引 _index.md。**源目录只读、不复制不搬文件**，派生缓存统一写 user-knowledge/.cache/。扫描件 PDF 无文本层会自动走 Windows OCR（需系统装对应语言包）。用户说“整理知识库”或“把某文件夹加进知识库”时调用。',
+      description: '整理「用户知识库」：按 config.json 的 knowledgeSources 扫描（多源、**只读引用**，缺省为 user-knowledge/）md/txt/csv/json/log/docx/doc/xlsx/xls/pptx/pdf，抽取文本→写缓存→重建索引 _index.md（主题树：源 → 文件 → 章节，便于先选文件再取条款）。**源目录只读、不复制不搬文件**，派生缓存统一写 user-knowledge/.cache/。扫描件 PDF 无文本层会自动走 Windows OCR（需系统装对应语言包）。用户说“整理知识库”或“把某文件夹加进知识库”时调用。',
       parameters: { type: 'object', properties: {} }
     }
   },
@@ -393,12 +393,15 @@ const KNOWLEDGE_TOOLS = [
     type: 'function',
     function: {
       name: 'searchKnowledge',
-      description: '在“用户知识库”里跨文件检索（grep），返回 文件:行 + 片段——用户问“XX 规范/条款怎么要求”时先检索；命中后用 readFile 取该文件更多上下文（office 文件用 readDocx/readXlsx/readPptx）。',
+      description: '在「用户知识库」里跨文件检索。返回按相关度排序的「文件#行 + 所在章节标题 + 片段」，不是全文倾倒：默认最多 8 个文件 / 每文件 2 行 / 整包 ≤4KB（byteBudget 可调）。用户问「XX 规范/条款怎么要求」先检索；命中后用 readFile 取该文件更多上下文（office 用 readDocx/readXlsx/readPptx）。若返回 totalMatches > returned（被预算截断），收窄关键词或调大 byteBudget/maxFiles 再查。',
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: '关键词或正则片段（默认不区分大小写）' },
-          maxMatches: { type: 'number', description: '最多返回命中数（默认 100）' }
+          query: { type: 'string', description: '关键词或正则片段（默认不区分大小写；多词用空格分隔，命中词越多排名越前）' },
+          maxFiles: { type: 'number', description: '最多返回几个文件（默认 8，上限 20）' },
+          maxLinesPerFile: { type: 'number', description: '每个文件最多几行命中（默认 2，上限 5）' },
+          byteBudget: { type: 'number', description: '整包字节预算（默认 4096，上限 16384）' },
+          maxMatches: { type: 'number', description: '（旧参数）总命中条数硬上限，一般不用' }
         },
         required: ['query']
       }
@@ -989,7 +992,16 @@ async function handleMessage(cfg, history, text, snapshot, onProgress, signal, p
   const mSection = mIdx ? '\n\n🧠 长期记忆索引（要某节全文用 readMemory）：\n' + mIdx : '';
   // 2026-10-13 M5: 用户知识库索引（规范/规则；检索用 searchKnowledge）
   const uIdx = loadUserKbIndex();
-  const uSection = uIdx ? '\n\n📗 用户知识库索引（规范/规则；检索条款用 searchKnowledge，整理用 ingestKnowledge）：\n' + uIdx : '';
+  // 2026-12-11: 索引过期标记 —— 源文件变了但索引没重建时，提示 AI 可主动重建
+  let uStaleNote = '';
+  try {
+    const st = kb.getStatus();
+    if (uIdx && st && st.stale) {
+      const when = st.indexedAt ? new Date(st.indexedAt).toISOString().slice(0, 16).replace('T', ' ') : '未知';
+      uStaleNote = '\n⚠ 用户知识库索引可能过期（' + (st.changedSources || 0) + ' 个源有变化，上次索引 ' + when + ' UTC）——若要引用最新内容，请先调用 ingestKnowledge 重建索引。';
+    }
+  } catch (_) { /* 状态不可用不影响对话 */ }
+  const uSection = uIdx ? '\n\n📗 用户知识库索引（主题树：源 → 文件 → 章节；取条款用 searchKnowledge，整理用 ingestKnowledge，取全文用 readFile）：\n' + uIdx + uStaleNote : '';
   const kIdx = loadKnowledgeIndex();
   const kSection = kIdx ? '\n\n📚 知识库索引（复杂任务先 readKnowledge 取全文）：\n' + kIdx : '';
   // 2026-08-07: 选中集快照注入（任务全程用固化快照，勿中途重新 getSelection；跨图缓存含完整几何）

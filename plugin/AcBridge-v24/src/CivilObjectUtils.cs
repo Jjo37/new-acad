@@ -163,60 +163,109 @@ public static class CivilObjectUtils
     };
   }
 
+  /// <summary>
+  /// 2026-12-16: 名字查不到时把候选名字一起报出来（包含匹配优先，其次拼写最近的前 max 个）。
+  /// 以前「真的没有」和「名字拼错」回同一个 OBJECT_NOT_FOUND，客户 AI 只能靠猜继续试。
+  /// available 由调用方扫表时顺手收集（它本来就要遍历整张表才能确认找不到）。
+  /// </summary>
+  public static string NotFoundHint(string kind, string wanted, IEnumerable<string?> available, int max = 8)
+  {
+    var names = available
+      .Where(n => !string.IsNullOrWhiteSpace(n))
+      .Select(n => n!)
+      .Distinct(StringComparer.OrdinalIgnoreCase)
+      .ToList();
+    if (names.Count == 0)
+      return $"{kind} '{wanted}' was not found: this drawing contains no {kind.ToLowerInvariant()} yet.";
+    var contains = names
+      .Where(n => n.IndexOf(wanted, StringComparison.OrdinalIgnoreCase) >= 0 || wanted.IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0)
+      .ToList();
+    var pool = contains.Count > 0 ? contains : names;
+    var picked = pool
+      .OrderBy(n => LevenshteinDistance(n, wanted))
+      .ThenBy(n => n, StringComparer.OrdinalIgnoreCase)
+      .Take(max)
+      .ToList();
+    return $"{kind} '{wanted}' was not found. {(contains.Count > 0 ? "Closest matching names: " : "Closest names by spelling: ")}{string.Join(", ", picked)} ({names.Count} {kind.ToLowerInvariant()}(s) in this drawing) — check the spelling before assuming there is none.";
+  }
+
+  private static int LevenshteinDistance(string a, string b)
+  {
+    a = a.ToLowerInvariant();
+    b = b.ToLowerInvariant();
+    var d = new int[a.Length + 1, b.Length + 1];
+    for (var i = 0; i <= a.Length; i++) d[i, 0] = i;
+    for (var j = 0; j <= b.Length; j++) d[0, j] = j;
+    for (var i = 1; i <= a.Length; i++)
+      for (var j = 1; j <= b.Length; j++)
+        d[i, j] = Math.Min(
+          Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1),
+          d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+    return d[a.Length, b.Length];
+  }
+
   public static Alignment FindAlignmentByName(CivilDocument civilDoc, Transaction transaction, string name)
   {
+    var names = new List<string?>();
     foreach (ObjectId objectId in civilDoc.GetAlignmentIds())
     {
       var alignment = GetRequiredObject<Alignment>(transaction, objectId, OpenMode.ForRead);
+      names.Add(alignment.Name);
       if (string.Equals(alignment.Name, name, StringComparison.OrdinalIgnoreCase))
       {
         return alignment;
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Alignment '{name}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", NotFoundHint("Alignment", name, names));
   }
 
   public static Profile FindProfileByName(Alignment alignment, Transaction transaction, string name, OpenMode openMode)
   {
+    var names = new List<string?>();
     foreach (ObjectId objectId in alignment.GetProfileIds())
     {
       var profile = GetRequiredObject<Profile>(transaction, objectId, openMode);
+      names.Add(profile.Name);
       if (string.Equals(profile.Name, name, StringComparison.OrdinalIgnoreCase))
       {
         return profile;
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Profile '{name}' was not found on alignment '{alignment.Name}'.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Alignment '{alignment.Name}': " + NotFoundHint("Profile", name, names));
   }
 
   public static CivilSurface FindSurfaceByName(CivilDocument civilDoc, Transaction transaction, string name, OpenMode openMode)
   {
+    var names = new List<string?>();
     foreach (ObjectId objectId in civilDoc.GetSurfaceIds())
     {
       var surface = GetRequiredObject<CivilSurface>(transaction, objectId, openMode);
+      names.Add(surface.Name);
       if (string.Equals(surface.Name, name, StringComparison.OrdinalIgnoreCase))
       {
         return surface;
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Surface '{name}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", NotFoundHint("Surface", name, names));
   }
 
   public static Corridor FindCorridorByName(CivilDocument civilDoc, Transaction transaction, string name, OpenMode openMode)
   {
+    var names = new List<string?>();
     foreach (ObjectId objectId in civilDoc.CorridorCollection)
     {
       var corridor = GetRequiredObject<Corridor>(transaction, objectId, openMode);
+      names.Add(corridor.Name);
       if (string.Equals(corridor.Name, name, StringComparison.OrdinalIgnoreCase))
       {
         return corridor;
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Corridor '{name}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", NotFoundHint("Corridor", name, names));
   }
 
   public static Database GetDatabase(object? civilDoc)

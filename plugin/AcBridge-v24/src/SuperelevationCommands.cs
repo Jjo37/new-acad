@@ -75,7 +75,7 @@ public static class SuperelevationCommands
     var pivotPoint = PluginRuntime.GetOptionalString(parameters, "pivotPoint") ?? "centerline";
 
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       "Civil 3D 2026 does not expose the superelevation wizard calculation settings through its managed API. Use the Civil 3D wizard or import reviewed superelevation data; no alignment data was modified.");
   }
 

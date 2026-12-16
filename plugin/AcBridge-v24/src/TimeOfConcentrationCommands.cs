@@ -51,10 +51,8 @@ public static class TimeOfConcentrationCommands
   // ──────────────────────────────────────────────
   public static Task<object?> ListTcMethodsAsync()
   {
-    return Task.FromResult<object?>(new Dictionary<string, object?>
+    var methods = new List<Dictionary<string, object?>>
     {
-      ["methods"] = new List<Dictionary<string, object?>>
-      {
         new()
         {
           ["name"] = "kirpich",
@@ -97,7 +95,11 @@ public static class TimeOfConcentrationCommands
           ["description"] = "Lag = L^0.8 * (S_retention+1)^0.7 / (1900 * Y^0.5). Tc = Lag / 0.6.",
           ["requiredParameters"] = new List<string> { "flowLength_ft", "curveNumber", "slope_percent" },
         },
-      },
+    };
+    return Task.FromResult<object?>(new Dictionary<string, object?>
+    {
+      ["methods"] = methods,
+      ["count"] = methods.Count,
     });
   }
 

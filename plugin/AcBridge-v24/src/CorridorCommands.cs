@@ -19,10 +19,13 @@ public static class CorridorCommands
         corridors.Add(ToCorridorSummary(corridor));
       }
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["corridors"] = corridors,
+        ["count"] = corridors.Count,
       };
+      if (corridors.Count == 0) result["emptyReason"] = "no corridor in this drawing";
+      return result;
     });
   }
 
@@ -373,6 +376,8 @@ public static class CorridorCommands
           ["omittedPointCount"] = omittedPointTotal,
           ["truncated"] = omittedPointTotal > 0,
           ["truncatedCodes"] = truncatedCodes,
+          ["count"] = result.Count,
+          ["returned"] = result.Count,
         };
         if (missing.Count > 0)
         {
@@ -898,15 +903,20 @@ public static class CorridorCommands
         ["width"] = kv.Value.RightOffset - kv.Value.LeftOffset,
       }).ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["corridorName"] = corridor.Name,
         ["stationCount"] = coverage.Count,
+        ["count"] = coverage.Count,
         ["featureLineCodes"] = codeNames.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToArray(),
         ["minLeftOffset"] = coverage.Count > 0 ? map.Values.Min(v => v.LeftOffset) : (double?)null,
         ["maxRightOffset"] = coverage.Count > 0 ? map.Values.Max(v => v.RightOffset) : (double?)null,
         ["coverage"] = coverage,
       };
+      if (coverage.Count == 0) result["emptyReason"] = codeNames.Count == 0
+        ? "corridor '" + corridor.Name + "' exposes no feature line code yet (add a baseline region with an assembly and rebuild the corridor)"
+        : "no feature line point of corridor '" + corridor.Name + "' falls in the requested station range (featureLineCodes lists the codes it carries)";
+      return result;
     });
   }
 
@@ -925,9 +935,9 @@ public static class CorridorCommands
 
   private static Autodesk.Civil.DatabaseServices.Surface FindCorridorSurfaceByName(Corridor corridor, string name, Transaction transaction)
   {
-    var definition = corridor.CorridorSurfaces.Cast<CorridorSurface>()
-      .FirstOrDefault(surface => string.Equals(surface.Name, name, StringComparison.OrdinalIgnoreCase))
-      ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Corridor surface '{name}' was not found on corridor '{corridor.Name}'.");
+    var allDefs = corridor.CorridorSurfaces.Cast<CorridorSurface>().ToList();
+    var definition = allDefs.FirstOrDefault(surface => string.Equals(surface.Name, name, StringComparison.OrdinalIgnoreCase))
+      ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Corridor '{corridor.Name}': " + CivilObjectUtils.NotFoundHint("Corridor surface", name, allDefs.Select(d => (string?)d.Name)));
 
     if (definition.SurfaceId == ObjectId.Null)
     {

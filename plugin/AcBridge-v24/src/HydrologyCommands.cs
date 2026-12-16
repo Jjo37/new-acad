@@ -10,11 +10,8 @@ public static class HydrologyCommands
 {
   public static Task<object?> ListHydrologyCapabilitiesAsync()
   {
-    return Task.FromResult<object?>(new Dictionary<string, object?>
+    var operations = new List<Dictionary<string, object?>>()
     {
-      ["domain"] = "hydrology",
-      ["operations"] = new List<Dictionary<string, object?>>()
-      {
         new()
         {
           ["name"] = "list_capabilities",
@@ -159,7 +156,12 @@ public static class HydrologyCommands
           ["status"] = "implemented",
           ["description"] = "Runs a combined runoff-to-pipe-network workflow including HGL and hydraulic capacity analysis.",
         },
-      },
+    };
+    return Task.FromResult<object?>(new Dictionary<string, object?>
+    {
+      ["domain"] = "hydrology",
+      ["operations"] = operations,
+      ["count"] = operations.Count,
       ["notes"] = new List<string>
       {
         "Surface tracing tools operate on sampled Civil 3D surface data and return approximate drainage behavior suitable for engineering workflows, not regulatory certification by themselves.",
@@ -227,6 +229,7 @@ public static class HydrologyCommands
         ["status"] = status,
         ["stepDistance"] = stepDistance,
         ["stepCount"] = stepCount,
+        ["count"] = points.Count,
         ["totalDistance"] = stepCount * stepDistance,
         ["dropElevation"] = startElevation - currentElevation,
         ["startPoint"] = points.First(),
@@ -523,13 +526,14 @@ public static class HydrologyCommands
 
       var area = CalculatePolygonArea(boundaryPoints);
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["surfaceName"] = surface.Name,
         ["outletPoint"] = ToHydrologyPoint(outletX, outletY, outletElevation),
         ["gridSpacing"] = gridSpacing,
         ["searchRadius"] = searchRadius,
         ["contributingPointCount"] = contributingPoints.Count,
+        ["count"] = boundaryCoordinates.Count,
         ["boundaryPoints"] = boundaryCoordinates,
         ["approximateArea"] = area,
         ["units"] = new Dictionary<string, object?>
@@ -539,6 +543,8 @@ public static class HydrologyCommands
           ["area"] = $"{CivilObjectUtils.LinearUnits(database)}²",
         },
       };
+      if (contributingPoints.Count == 0) result["emptyReason"] = "no contributing point found: no sampled point within searchRadius reaches the outlet (check outletX/outletY, gridSpacing/searchRadius, or whether the surface has triangles there)";
+      return result;
     });
   }
 

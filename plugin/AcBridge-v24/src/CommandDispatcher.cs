@@ -6,11 +6,15 @@ public static class CommandDispatcher
 {
   // listMethods 响应体的描述字节预算（ResultSummarizer 阈值 64KB，留 8KB 给名字/信封字段）
   private const int DescriptionByteBudget = 56000;
-  public static Task<object?> DispatchAsync(string method, JsonObject? parameters, CancellationToken cancellationToken)
-  {
+  public static async Task<object?> DispatchAsync(string method, JsonObject? parameters, CancellationToken cancellationToken)
+{
     // 2026-10-15: 请求级单位覆盖（灵活）—— params.units 非空则强制该单位系统（auto/空=按图纸探测）
     var units = PluginRuntime.JsonNodeToString(parameters?["units"]);
-    return PluginRuntime.WithUnitOverrideAsync(units, () => DispatchInnerAsync(method, parameters, cancellationToken));
+    var result = await PluginRuntime.WithUnitOverrideAsync(units, () => DispatchInnerAsync(method, parameters, cancellationToken));
+    // 2026-12-12 P1-b: 统一审计 —— 方法回给调用方的 handle 提交后必须还能解析（只写 handleCheck，不冒充 verified）
+    var audited = await MutationEvidence.AuditHandlesAsync(method, result);
+    // 2026-12-12 P1-c: 读侧统一计数 —— 返回体里每个数组都带上真实长度
+    return MutationEvidence.AttachArrayCounts(audited);
   }
 
   private static Task<object?> DispatchInnerAsync(string method, JsonObject? parameters, CancellationToken cancellationToken)
@@ -628,7 +632,7 @@ public static class CommandDispatcher
       ["extendEntityGeo"] = "几何延伸（自研，同步返回） {targetHandle, boundaryHandle, extendStart?}——把目标延伸到与边界相交",
       ["readTrace"] = "读取操作日志（决策链复盘） {limit?=50, method?, onlyFailed?}——每行含 method/outcome/ms/docName/params 摘要",
       ["assertChecks"] = "批量断言（决策链验证）{checks:[{type}]}——每个 check 的 type 取其一：entityExists{handle} | entityCount{layer?,entityType?,expected,op?} | layerExists{layer} | value{handle,field,expected,tolerance?} | surfaceBuilt{name,minTriangles?}",
-      ["traceStats"] = "操作日志汇总（今日） { }——总数/失败数/按方法计数",
+      ["traceStats"] = "操作日志汇总（今日） { }——总数/失败数/按方法计数 + **byVerdict**（pass=回读核对过 / fail / unknown=ok 但无自证字段 / none=旧条目）。ok 不等于成功，别只看 total",
       ["overkillGeo"] = "几何去重（自研，同步返回） {tolerance?}——模型空间重复图元按几何指纹去重，保留第一个",
       ["bakeCorridorSurface"] = "把廊道曲面烘焙成普通 TIN 曲面 {surfaceName, newSurfaceName?}（廊道曲面不能算体积/无 extents，烘焙后可用）",
       ["optimizeGrading"] = "放坡优化（凸模型）{baseSurface, designSurface?, region?{minX,minY,maxX,maxY}, gridStep?=2, maxSlope?=0.33, platforms?:[{minX,minY,maxX,maxY,elevation?|dropFromBase?,tiltSlope?,tiltToward?}], holdEdges?, balance?=true}——生成满足坡率上限/平台标高/土方平衡的设计面并落成新 TIN，返回土方量+约束校核",
@@ -1056,9 +1060,10 @@ public static class CommandDispatcher
         cap -= 40;
       }
     }
-    return Task.FromResult<object?>(new Dictionary<string, object?>
+    var result = new Dictionary<string, object?>
     {
       ["count"] = sorted.Count,
+      ["returned"] = sorted.Count,
       ["total"] = total,
       ["offset"] = offset,
       ["filter"] = filter ?? string.Empty,
@@ -1072,6 +1077,10 @@ public static class CommandDispatcher
       // 2026-10-27 v1.11.0-fix2: 纯 AutoCAD 宿主下明确告知能力边界，避免 AI 反复试 Civil 3D 方法
       ["civilAvailable"] = CivilSupport.Available,
       ["hostNote"] = CivilSupport.Available ? null : CivilSupport.NotInstalledMessage,
-    });
+    };
+    if (sorted.Count == 0) result["emptyReason"] = string.IsNullOrWhiteSpace(filter)
+      ? "method registry is empty (build defect, not drawing state)"
+      : "no method matched filter '" + filter + "' (" + total + " methods total; filter matches method name or description text)";
+    return Task.FromResult<object?>(result);
   }
 }

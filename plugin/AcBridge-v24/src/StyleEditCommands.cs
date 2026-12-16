@@ -32,7 +32,7 @@ public static class StyleEditCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
         "setAlignmentStyle requires at least one of 'style' or 'labelSet'.");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       // 找路线
       ObjectId alignmentId = ObjectId.Null;
@@ -60,9 +60,6 @@ public static class StyleEditCommands
       if (!string.IsNullOrWhiteSpace(styleName))
       {
         var styleId = LookupUtils.GetAlignmentStyleId(civilDoc, transaction, styleName);
-        if (styleId.IsNull)
-          throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
-            $"Alignment style '{styleName}' was not found. Use listStyles with objectType 'alignment' to see available styles.");
         alignment.StyleId = styleId;
         result["styleChanged"] = true;
         result["style"] = styleName;
@@ -72,16 +69,27 @@ public static class StyleEditCommands
       if (!string.IsNullOrWhiteSpace(labelSetName))
       {
         var labelSetId = LookupUtils.GetAlignmentLabelSetId(civilDoc, transaction, labelSetName);
-        if (labelSetId.IsNull)
-          throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
-            $"Alignment label set '{labelSetName}' was not found.");
         // 25.0.58 反射确认: Alignment.ImportLabelSet(ObjectId) 存在
         CivilObjectUtils.InvokeMethod(alignment, "ImportLabelSet", labelSetId);
         result["labelSetApplied"] = true;
         result["labelSet"] = labelSetName;
+        // 标签集这一步托管 API 没有可回读的入口：如实标 null，不冒充已验证。
+        result["labelSetVerified"] = null;
       }
 
       return result;
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 路线的样式名真变成了请求的那个。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (string.IsNullOrWhiteSpace(styleName)) return dict;
+      var civilDoc = CivilSupport.RequireDocument();
+      var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, vtx, alignmentName);
+      var actual = CivilObjectUtils.GetName(vtx.GetObject(alignment.StyleId, OpenMode.ForRead));
+      var ok = string.Equals(actual ?? string.Empty, styleName, StringComparison.OrdinalIgnoreCase);
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "alignment style is '" + (actual ?? "") + "', expected '" + styleName + "'",
+        new Dictionary<string, object?> { ["actualStyle"] = actual });
     });
   }
 
@@ -99,7 +107,7 @@ public static class StyleEditCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
         Loc.Tk("error.styleParamRequired", ("method", "setProfileStyle")));
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       // 找路线
       ObjectId alignmentId = ObjectId.Null;
@@ -133,9 +141,6 @@ public static class StyleEditCommands
           $"Profile '{profileName}' was not found on alignment '{alignmentName}'.");
 
       var styleId = LookupUtils.GetProfileStyleId(civilDoc, transaction, styleName);
-      if (styleId.IsNull)
-        throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
-          $"Profile style '{styleName}' was not found. Use listStyles with objectType 'profile' to see available styles.");
 
       var profile = CivilObjectUtils.GetRequiredObject<Profile>(transaction, profileId, OpenMode.ForWrite);
       profile.StyleId = styleId;
@@ -147,6 +152,18 @@ public static class StyleEditCommands
         ["styleChanged"] = true,
         ["style"] = styleName,
       };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 纵断面的样式名真变成了请求的那个。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, vtx, alignmentName);
+      var profile = CivilObjectUtils.FindProfileByName(alignment, vtx, profileName, OpenMode.ForRead);
+      var actual = CivilObjectUtils.GetName(vtx.GetObject(profile.StyleId, OpenMode.ForRead));
+      var ok = string.Equals(actual ?? string.Empty, styleName ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "profile style is '" + (actual ?? "") + "', expected '" + styleName + "'",
+        new Dictionary<string, object?> { ["actualStyle"] = actual });
     });
   }
 
@@ -164,7 +181,7 @@ public static class StyleEditCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
         "setProfileViewStyle requires at least one of 'style' or 'bandSet'.");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       // 找纵断面图框
       ObjectId pvId = ObjectId.Null;
@@ -197,9 +214,6 @@ public static class StyleEditCommands
       if (!string.IsNullOrWhiteSpace(styleName))
       {
         var styleId = LookupUtils.GetProfileViewStyleId(civilDoc, transaction, styleName);
-        if (styleId.IsNull)
-          throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
-            $"ProfileView style '{styleName}' was not found. Use listStyles with objectType 'profileview' to see available styles.");
         profileView.StyleId = styleId;
         result["styleChanged"] = true;
         result["style"] = styleName;
@@ -209,9 +223,6 @@ public static class StyleEditCommands
       if (!string.IsNullOrWhiteSpace(bandSetName))
       {
         var bandSetId = LookupUtils.GetProfileViewBandSetId(civilDoc, transaction, bandSetName);
-        if (bandSetId.IsNull)
-          throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
-            $"ProfileView band set '{bandSetName}' was not found.");
         // 25.0.58 反射确认: ProfileView.Bands.ImportBandSetStyle(ObjectId) 存在
         var bands = CivilObjectUtils.GetPropertyValue<object>(profileView, "Bands");
         if (bands == null)
@@ -222,6 +233,35 @@ public static class StyleEditCommands
       }
 
       return result;
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 图框样式名真变成了请求的那个（带集没有可读入口，如实标 null）。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (string.IsNullOrWhiteSpace(styleName))
+      {
+        dict["bandSetVerified"] = null;
+        return dict;
+      }
+      var civilDoc = CivilSupport.RequireDocument();
+      ObjectId found = ObjectId.Null;
+      foreach (ObjectId aid in civilDoc.GetAlignmentIds())
+      {
+        var a = CivilObjectUtils.GetRequiredObject<Alignment>(vtx, aid, OpenMode.ForRead);
+        foreach (ObjectId vid in a.GetProfileViewIds())
+        {
+          var pv = CivilObjectUtils.GetRequiredObject<ProfileView>(vtx, vid, OpenMode.ForRead);
+          if (string.Equals(pv.Name, profileViewName, StringComparison.OrdinalIgnoreCase)) { found = vid; break; }
+        }
+        if (!found.IsNull) break;
+      }
+      if (found.IsNull) return MutationEvidence.Mark(dict, false, "profile view disappeared after the write");
+      var pvAfter = CivilObjectUtils.GetRequiredObject<ProfileView>(vtx, found, OpenMode.ForRead);
+      var actual = CivilObjectUtils.GetName(vtx.GetObject(pvAfter.StyleId, OpenMode.ForRead));
+      var ok = string.Equals(actual ?? string.Empty, styleName, StringComparison.OrdinalIgnoreCase);
+      if (dict.ContainsKey("bandSetChanged") && (bool?)dict["bandSetChanged"] == true) dict["bandSetVerified"] = null;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "profile view style is '" + (actual ?? "") + "', expected '" + styleName + "'",
+        new Dictionary<string, object?> { ["actualStyle"] = actual });
     });
   }
 }

@@ -74,6 +74,11 @@ public static class OperationTrace
         ["outcome"] = outcome,
       };
       if (ShouldSkipHeartbeat(method, outcome, resultJson, entry)) return;
+      // 2026-12-12 P3: verdict —— 把“没抛异常”和“做对了”分开。
+      //   outcome=fail/cancelled → fail；结果体自带 verified:true/false → pass/fail；
+      //   其余 ok 且无自证字段 → unknown（不再冒充成功）。不写 = 没结果体（如异步投递）。
+      var verdict = VerdictOf(outcome, resultJson);
+      if (verdict != null) entry["verdict"] = verdict;
       if (!string.IsNullOrEmpty(errorCode)) entry["errorCode"] = errorCode;
       if (!string.IsNullOrEmpty(errorMessage)) entry["errorMessage"] = Truncate(errorMessage!, 300);
       if (!string.IsNullOrEmpty(resultJson))
@@ -248,9 +253,10 @@ public static class OperationTrace
     return list;
   }
 
-  public static (int total, int failed, Dictionary<string, int> byMethod) Stats()
+  public static (int total, int failed, Dictionary<string, int> byMethod, Dictionary<string, int> byVerdict) Stats()
   {
     var byMethod = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+    var byVerdict = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
     var total = 0; var failed = 0;
     foreach (var line in TodayLines())
     {
@@ -264,8 +270,30 @@ public static class OperationTrace
       var m = obj["method"]?.GetValue<string>() ?? "?";
       byMethod[m] = byMethod.TryGetValue(m, out var c) ? c + 1 : 1;
       if (!string.Equals(obj["outcome"]?.GetValue<string>(), "ok", StringComparison.OrdinalIgnoreCase)) failed++;
+      // 2026-12-12 P3: 按 verdict 统计（老条目没这个字段 → “none”，与 unknown 分开：未知口径 vs 未验）
+      var v = obj["verdict"]?.GetValue<string>() ?? "none";
+      byVerdict[v] = byVerdict.TryGetValue(v, out var vc) ? vc + 1 : 1;
     }
-    return (total, failed, byMethod);
+    return (total, failed, byMethod, byVerdict);
+  }
+
+  /// <summary>2026-12-12 P3: 从结果体推 verdict。普通 ok 但没自证字段 → unknown，不再算“成功”。</summary>
+  private static string? VerdictOf(string? outcome, string? resultJson)
+  {
+    if (!string.IsNullOrEmpty(outcome) && !string.Equals(outcome, "ok", StringComparison.OrdinalIgnoreCase)) return "fail";
+    if (string.IsNullOrEmpty(resultJson)) return null;
+    // 便宜闸门：结果体里根本没有 verified 键就不解析（大结果体解析有成本）
+    if (resultJson.IndexOf("\"verified\"", StringComparison.Ordinal) < 0) return "unknown";
+    try
+    {
+      var o = JsonNode.Parse(resultJson) as JsonObject;
+      var v = o?["verified"];
+      if (v != null && bool.TryParse(v.ToString(), out var b)) return b ? "pass" : "fail";
+    }
+    catch {
+      /* 解析失败就是 unknown，不把异常当 verdict */
+    }
+    return "unknown";
   }
 
   private static JsonNode Summarize(JsonObject obj, int depth)

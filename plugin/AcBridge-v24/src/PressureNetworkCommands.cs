@@ -206,7 +206,7 @@ public static class PressureNetworkCommands
     var networkName = PluginRuntime.GetRequiredString(parameters, "networkName");
     var partsListName = PluginRuntime.GetRequiredString(parameters, "partsList");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var network = FindPressureNetworkByName(civilDoc, transaction, networkName, OpenMode.ForWrite);
       var partsListId = FindPressurePartsListId(civilDoc, transaction, partsListName);
@@ -217,7 +217,19 @@ public static class PressureNetworkCommands
         ["networkName"] = networkName,
         ["partsList"] = partsListName,
         ["assigned"] = true,
+        ["requestedPartsList"] = partsListName,
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var network = FindPressureNetworkByName(civilDoc, vtx, networkName, OpenMode.ForRead);
+      var actualId = ((PressurePipeNetwork)network).PartsListId;
+      var actualName = actualId.IsNull ? null : ResolveObjectName(vtx, actualId);
+      var ok = !actualId.IsNull && string.Equals(actualName, partsListName, StringComparison.OrdinalIgnoreCase);
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "parts list reads back as '" + (actualName ?? "(none)") + "', expected '" + partsListName + "'",
+        new Dictionary<string, object?> { ["actualPartsList"] = actualName });
     });
   }
 
@@ -232,7 +244,7 @@ public static class PressureNetworkCommands
     var maxCover = PluginRuntime.GetOptionalDouble(parameters, "maxCoverDepth");
 
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       "Civil 3D 2026 PressurePipeNetwork does not expose network-level minimum or maximum cover setters. No pipe elevations were changed; apply reviewed cover criteria through a pipe-run workflow.");
   }
 
@@ -244,7 +256,7 @@ public static class PressureNetworkCommands
   {
     _ = PluginRuntime.GetRequiredString(parameters, "networkName");
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       "Pressure-network validation requires explicit cover criteria and typed connection checks. The previous implementation treated missing criteria as zero and could return a false valid result; no validation result was produced.");
   }
 
@@ -273,7 +285,7 @@ public static class PressureNetworkCommands
         .Select(id => ExportPressureAppurtenance(CivilObjectUtils.GetRequiredObject<AcDbObject>(transaction, id, OpenMode.ForRead), includeCoordinates))
         .ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["networkName"] = networkName,
         ["handle"] = CivilObjectUtils.GetHandle(network),
@@ -281,8 +293,15 @@ public static class PressureNetworkCommands
         ["pipes"] = pipes,
         ["fittings"] = fittings,
         ["appurtenances"] = appurtenances,
+        ["pipeCount"] = pipes.Count,
+        ["fittingCount"] = fittings.Count,
+        ["appurtenanceCount"] = appurtenances.Count,
+        ["count"] = pipes.Count + fittings.Count + appurtenances.Count,
+        ["returned"] = pipes.Count + fittings.Count + appurtenances.Count,
         ["exportedAt"] = DateTime.UtcNow.ToString("O"),
       };
+      if (result["count"] is int totalParts && totalParts == 0) result["emptyReason"] = "pressure network '" + networkName + "' has no pipe, fitting or appurtenance";
+      return result;
     });
   }
 
@@ -295,7 +314,7 @@ public static class PressureNetworkCommands
     _ = PluginRuntime.GetRequiredString(parameters, "targetNetwork");
     _ = PluginRuntime.GetRequiredString(parameters, "sourceNetwork");
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       "Civil 3D 2026 does not expose a managed pressure-network merge operation. Component NetworkId values are read-only and were not reassigned; neither network was changed.");
   }
 
@@ -357,7 +376,7 @@ public static class PressureNetworkCommands
     var newDiameter = PluginRuntime.GetOptionalDouble(parameters, "newDiameter");
 
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       "Civil 3D 2026 PressurePipe does not expose a managed resize or part-swap method. No diameter or catalog part was changed.");
   }
 
@@ -506,9 +525,12 @@ public static class PressureNetworkCommands
 
   private static AcDbObject FindPressureNetworkByName(object civilDoc, Transaction transaction, string name, OpenMode openMode)
   {
+    var names = new List<string?>();
     foreach (var network in EnumeratePressureNetworks(civilDoc, transaction, OpenMode.ForRead))
     {
-      if (!string.Equals(CivilObjectUtils.GetName(network), name, StringComparison.OrdinalIgnoreCase))
+      var nName = CivilObjectUtils.GetName(network);
+      names.Add(nName);
+      if (!string.Equals(nName, name, StringComparison.OrdinalIgnoreCase))
       {
         continue;
       }
@@ -521,7 +543,7 @@ public static class PressureNetworkCommands
       return network;
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Pressure network '{name}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Pressure network", name, names));
   }
 
   private static AcDbObject FindPressureComponentByName(
@@ -530,17 +552,20 @@ public static class PressureNetworkCommands
     string componentName,
     params string[] idMethods)
   {
+    var names = new List<string?>();
     foreach (var objectId in GetChildObjectIds(network, idMethods))
     {
       var component = CivilObjectUtils.GetRequiredObject<AcDbObject>(transaction, objectId, OpenMode.ForRead);
-      if (string.Equals(CivilObjectUtils.GetName(component), componentName, StringComparison.OrdinalIgnoreCase))
+      var cName = CivilObjectUtils.GetName(component);
+      names.Add(cName);
+      if (string.Equals(cName, componentName, StringComparison.OrdinalIgnoreCase))
       {
         return component;
       }
     }
 
     throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
-      $"Component '{componentName}' was not found in network '{CivilObjectUtils.GetName(network)}'.");
+      $"Network '{CivilObjectUtils.GetName(network)}': " + CivilObjectUtils.NotFoundHint("Component", componentName, names));
   }
 
   private static Dictionary<string, object?> ToPressureNetworkSummary(AcDbObject network, Transaction transaction)
@@ -740,14 +765,16 @@ public static class PressureNetworkCommands
 
   private static ObjectId FindPressurePartsListId(object civilDoc, Transaction transaction, string partsListName)
   {
+    var listNames = new List<string?>();
     foreach (ObjectId objectId in ((CivilDocument)civilDoc).Styles.GetPressurePartLists())
     {
       var list = CivilObjectUtils.GetRequiredObject<PressurePartList>(transaction, objectId, OpenMode.ForRead);
+      listNames.Add(list.Name);
       if (string.Equals(list.Name, partsListName, StringComparison.OrdinalIgnoreCase))
         return objectId;
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Pressure parts list '{partsListName}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Pressure parts list", partsListName, listNames));
   }
 
   private static PressurePartSize FindPressurePart(
@@ -759,15 +786,19 @@ public static class PressureNetworkCommands
     if (partsListId.IsNull)
       throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", "The pressure network does not have a pressure parts list assigned.");
     var partsList = CivilObjectUtils.GetRequiredObject<PressurePartList>(transaction, partsListId, OpenMode.ForRead);
+    var foundNames = new List<string?>();
     foreach (var partType in partTypes)
     {
       foreach (var part in partsList.GetParts(partType))
       {
-        if (part.IsValid && string.Equals(part.Description, partName, StringComparison.OrdinalIgnoreCase))
+        if (!part.IsValid) continue;
+        foundNames.Add(part.Description);
+        if (string.Equals(part.Description, partName, StringComparison.OrdinalIgnoreCase))
           return part;
       }
     }
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Exact pressure part '{partName}' was not found in parts list '{partsList.Name}'.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
+      $"Parts list '{partsList.Name}': " + CivilObjectUtils.NotFoundHint("Pressure part", partName, foundNames));
   }
 
   private static IEnumerable<ObjectId> GetChildObjectIds(object owner, params string[] memberNames)

@@ -66,39 +66,39 @@ public static class LookupUtils
 
   public static ObjectId GetAlignmentStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.AlignmentStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.AlignmentStyles, transaction, styleName, "Alignment style");
   }
 
   public static ObjectId GetProfileStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.ProfileStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.ProfileStyles, transaction, styleName, "Profile style");
   }
 
   public static ObjectId GetCorridorStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.CorridorStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.CorridorStyles, transaction, styleName, "Corridor style");
   }
 
   public static ObjectId GetSurfaceStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.SurfaceStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.SurfaceStyles, transaction, styleName, "Surface style");
   }
 
   public static ObjectId GetAlignmentLabelSetId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.LabelSetStyles.AlignmentLabelSetStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.LabelSetStyles.AlignmentLabelSetStyles, transaction, styleName, "Alignment label set");
   }
 
   public static ObjectId GetProfileLabelSetId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.LabelSetStyles.ProfileLabelSetStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.LabelSetStyles.ProfileLabelSetStyles, transaction, styleName, "Profile label set");
   }
 
   public static ObjectId GetProfileViewStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
     var styles = CivilObjectUtils.GetPropertyValue<object>(civilDoc.Styles, "ProfileViewStyles");
     return styles != null
-      ? GetStyleId(styles, transaction, styleName)
+      ? GetStyleId(styles, transaction, styleName, "Profile view style")
       : ObjectId.Null;
   }
 
@@ -113,37 +113,37 @@ public static class LookupUtils
     // （LabelSetStyles.ProfileViewBandSetStyles 与 Styles.ProfileViewBandSetStyles 不是同一集合）
     var bandSetStyles = CivilObjectUtils.GetPropertyValue<object>(civilDoc.Styles, "ProfileViewBandSetStyles");
     return bandSetStyles != null
-      ? GetStyleId(bandSetStyles, transaction, bandSetName)
+      ? GetStyleId(bandSetStyles, transaction, bandSetName, "Profile view band set")
       : ObjectId.Null;
   }
 
   public static ObjectId GetParcelStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.ParcelStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.ParcelStyles, transaction, styleName, "Parcel style");
   }
 
   public static ObjectId GetParcelAreaLabelStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.LabelStyles.ParcelLabelStyles.AreaLabelStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.LabelStyles.ParcelLabelStyles.AreaLabelStyles, transaction, styleName, "Parcel label style");
   }
 
   public static ObjectId GetSectionViewStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.SectionViewStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.SectionViewStyles, transaction, styleName, "Section view style");
   }
 
   public static ObjectId GetSectionViewBandSetId(CivilDocument civilDoc, Transaction transaction, string? bandSetName)
   {
     return string.IsNullOrWhiteSpace(bandSetName)
       ? ObjectId.Null
-      : GetStyleId(civilDoc.Styles.SectionViewBandSetStyles, transaction, bandSetName);
+      : GetStyleId(civilDoc.Styles.SectionViewBandSetStyles, transaction, bandSetName, "Section view band set");
   }
 
   public static ObjectId GetGroupPlotStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
     return string.IsNullOrWhiteSpace(styleName)
       ? ObjectId.Null
-      : GetStyleId(civilDoc.Styles.GroupPlotStyles, transaction, styleName);
+      : GetStyleId(civilDoc.Styles.GroupPlotStyles, transaction, styleName, "Group plot style");
   }
 
   public static string? GetFirstStyleName(object? collection, Transaction transaction)
@@ -162,9 +162,15 @@ public static class LookupUtils
     return null;
   }
 
-  private static ObjectId GetStyleId(object collection, Transaction transaction, string? styleName)
+  /// <summary>
+  /// 2026-12-16: 名字给了但查不到 → 抛 OBJECT_NOT_FOUND（带候选名），不再静默回退到第一个样式。
+  /// 旧实现返回 fallback = 集合里第一个样式 —— style 拼错时对象被套上别的样式（createAlignment/createSurface 这类调用方还报 verified:true）。
+  /// styleName 为空仍回退第一个（= 不指定，用默认样式）。
+  /// </summary>
+  private static ObjectId GetStyleId(object collection, Transaction transaction, string? styleName, string kind = "Style")
   {
     var fallback = ObjectId.Null;
+    var names = new List<string?>();
 
     foreach (var objectId in EnumerateObjectIds(collection))
     {
@@ -178,16 +184,24 @@ public static class LookupUtils
         fallback = objectId;
       }
 
+      var style = transaction.GetObject(objectId, OpenMode.ForRead);
+      var foundName = CivilObjectUtils.GetName(style);
+      names.Add(foundName);
+
       if (string.IsNullOrWhiteSpace(styleName))
       {
         continue;
       }
 
-      var style = transaction.GetObject(objectId, OpenMode.ForRead);
-      if (string.Equals(CivilObjectUtils.GetName(style), styleName, StringComparison.OrdinalIgnoreCase))
+      if (string.Equals(foundName, styleName, StringComparison.OrdinalIgnoreCase))
       {
         return objectId;
       }
+    }
+
+    if (!string.IsNullOrWhiteSpace(styleName))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint(kind, styleName, names));
     }
 
     return fallback;

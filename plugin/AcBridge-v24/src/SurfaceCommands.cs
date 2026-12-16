@@ -27,10 +27,13 @@ public static class SurfaceCommands
         })
         .ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["surfaces"] = surfaces,
+        ["count"] = surfaces.Count,
       };
+      if (surfaces.Count == 0) result["emptyReason"] = "no surface in this drawing";
+      return result;
     });
   }
 
@@ -124,12 +127,15 @@ public static class SurfaceCommands
         });
       }
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["surfaceName"] = surface.Name,
         ["samples"] = samples,
+        ["count"] = samples.Count,
         ["units"] = CivilObjectUtils.LinearUnits(database),
       };
+      if (samples.Count == 0) result["emptyReason"] = "no sample produced: 'points' contained no {x,y} object";
+      return result;
     });
   }
 
@@ -438,13 +444,16 @@ public static class SurfaceCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "addSurfaceBreakline requires at least two points.");
     }
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+        var breaklinesBefore = -1;
+
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForWrite);
       if (surface is not TinSurface tinSurface)
       {
         throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", $"Adding standard breaklines is not supported for surface type '{surface.GetType().Name}'.");
       }
+      breaklinesBefore = tinSurface.BreaklinesDefinition.Count;
       tinSurface.BreaklinesDefinition.AddStandardBreaklines(points, 1.0, 0.0, 0.0, 0.0);
 
       SetSurfaceDescription(surface, description);
@@ -457,6 +466,17 @@ public static class SurfaceCommands
         ["vertexCount"] = points.Count,
         ["description"] = surface.Description,
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, vtx, name, OpenMode.ForRead);
+      if (surface is not TinSurface tin) return MutationEvidence.Mark(dict, false, "surface is not a TIN surface after commit");
+      var after = tin.BreaklinesDefinition.Count;
+      var ok = breaklinesBefore >= 0 && after == breaklinesBefore + 1;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "breakline count " + after + ", expected " + (breaklinesBefore + 1) + " (before " + breaklinesBefore + ")",
+        new Dictionary<string, object?> { ["actualBreaklineCount"] = after, ["breaklinesBefore"] = breaklinesBefore });
     });
   }
 
@@ -470,9 +490,12 @@ public static class SurfaceCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "addSurfaceBoundary requires at least three points.");
     }
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+        var boundariesBefore = -1;
+
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForWrite);
+      boundariesBefore = surface.BoundariesDefinition.Count;
       surface.BoundariesDefinition.AddBoundaries(points, 1.0, ResolveBoundaryType(boundaryType), true);
 
       RebuildSurfaceIfAvailable(surface);
@@ -483,6 +506,16 @@ public static class SurfaceCommands
         ["boundaryType"] = boundaryType,
         ["vertexCount"] = points.Count,
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, vtx, name, OpenMode.ForRead);
+      var after = surface.BoundariesDefinition.Count;
+      var ok = boundariesBefore >= 0 && after == boundariesBefore + 1;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "boundary count " + after + ", expected " + (boundariesBefore + 1) + " (before " + boundariesBefore + ")",
+        new Dictionary<string, object?> { ["actualBoundaryCount"] = after, ["boundariesBefore"] = boundariesBefore });
     });
   }
 
@@ -781,7 +814,7 @@ public static class SurfaceCommands
     var minorInterval = PluginRuntime.GetRequiredDouble(parameters, "minorInterval");
     var majorInterval = PluginRuntime.GetRequiredDouble(parameters, "majorInterval");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForRead);
       var extracted = ExtractContourEntities(surface, minorInterval, majorInterval);
@@ -796,6 +829,23 @@ public static class SurfaceCommands
           .Select(objectId => CivilObjectUtils.GetHandle(CivilObjectUtils.GetRequiredObject<Autodesk.AutoCAD.DatabaseServices.Entity>(transaction, objectId, OpenMode.ForRead)))
           .ToList(),
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var handles = dict.TryGetValue("handles", out var hv) ? hv as System.Collections.Generic.List<string> : null;
+      if (handles == null) return MutationEvidence.Mark(dict, false, "response carries no handle list to check");
+      var missing = new List<string>();
+      var checkedCount = 0;
+      foreach (var h in handles)
+      {
+        if (!MutationEvidence.TryResolve(database, vtx, h, out var ent) || ent == null) missing.Add(h);
+        else checkedCount++;
+      }
+      var declared = dict.TryGetValue("contourCount", out var cc) && cc is int n ? n : -1;
+      var ok = missing.Count == 0 && checkedCount > 0 && declared == checkedCount;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "contourCount=" + declared + ", resolvable=" + checkedCount + ", missing=" + string.Join(",", missing),
+        new Dictionary<string, object?> { ["actualContourCount"] = checkedCount, ["declaredContourCount"] = declared });
     });
   }
 
@@ -985,7 +1035,9 @@ public static class SurfaceCommands
     var surfaceName = PluginRuntime.GetRequiredString(parameters, "surfaceName");
     var newName = PluginRuntime.GetOptionalString(parameters, "newSurfaceName");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+        var targetName = "";
+
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, surfaceName, OpenMode.ForRead);
       if (!TryFindCorridorSurface(civilDoc, transaction, surfaceName, out var corridorSurface))
@@ -993,7 +1045,7 @@ public static class SurfaceCommands
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", Loc.Tk("error.surfaceNotCorridor", ("name", surfaceName)));
       }
 
-      var targetName = string.IsNullOrWhiteSpace(newName) ? surfaceName + "_baked" : newName;
+      targetName = string.IsNullOrWhiteSpace(newName) ? surfaceName + "_baked" : newName;
       var bakedId = TinSurface.CreateFromCorridorSurface(targetName, corridorSurface);
       var baked = CivilObjectUtils.GetRequiredObject<TinSurface>(transaction, bakedId, OpenMode.ForRead);
 
@@ -1012,6 +1064,17 @@ public static class SurfaceCommands
           : null,
         ["note"] = "After baking, the surface behaves like a normal TIN: volume (computeSurfaceVolume), sampling and grid methods all work",
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var baked = CivilObjectUtils.FindSurfaceByName(civilDoc, vtx, targetName, OpenMode.ForRead);
+      var triangles = GetTriangleCount(baked);
+      var points = baked.GetGeneralProperties().NumberOfPoints;
+      var ok = triangles > 0 && points > 0;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "baked surface has points=" + points + ", triangles=" + triangles + " (a baked corridor surface must carry geometry)",
+        new Dictionary<string, object?> { ["actualPoints"] = points, ["actualTriangles"] = triangles });
     });
   }
   public static Task<object?> ComputeSurfaceVolumeAsync(JsonObject? parameters)
@@ -1226,11 +1289,12 @@ public static class SurfaceCommands
         ["color"] = range.Scheme.ColorName,
       }).ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["surfaceName"] = name,
         ["analysisType"] = "slope",
         ["numRanges"] = slopeBands.Count,
+        ["count"] = slopeBands.Count,
         ["requestedRanges"] = requestedRanges,
         ["requestedCustomRanges"] = rangesNode?.Count,
         ["slopeBands"] = slopeBands,
@@ -1240,6 +1304,9 @@ public static class SurfaceCommands
         },
         ["note"] = "These are the exact slope ranges stored by Civil 3D. The managed API does not report area or percent-of-surface for each range.",
       };
+      // 2026-12-12 P1: 0 个区间必须说得清为什么（曲面没三角化 / 尚未做分析）。
+      if (slopeBands.Count == 0) result["emptyReason"] = "surface '" + name + "' has no slope analysis ranges (the surface may have no triangles yet, or the analysis has not been run in Civil 3D)";
+      return result;
     });
   }
 
@@ -1271,11 +1338,12 @@ public static class SurfaceCommands
         ["color"] = range.Scheme.ColorName,
       }).ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["surfaceName"] = name,
         ["analysisType"] = "elevation",
         ["numRanges"] = elevBands.Count,
+        ["count"] = elevBands.Count,
         ["requestedRanges"] = numRanges,
         ["requestedCustomRanges"] = rangesNode?.Count,
         ["overallMin"] = generalProperties.MinimumElevation,
@@ -1287,6 +1355,8 @@ public static class SurfaceCommands
         },
         ["note"] = "These are the exact elevation ranges stored by Civil 3D. The managed API does not report area or percent-of-surface for each range.",
       };
+      if (elevBands.Count == 0) result["emptyReason"] = "surface '" + name + "' has no elevation analysis ranges (no triangles yet, or the analysis has not been run)";
+      return result;
     });
   }
 
@@ -1314,11 +1384,12 @@ public static class SurfaceCommands
         ["color"] = band.Scheme.ColorName,
       }).ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["surfaceName"] = name,
         ["analysisType"] = "directions",
         ["numSectors"] = directionBands.Count,
+        ["count"] = directionBands.Count,
         ["requestedSectors"] = requestedRanges,
         ["directionBands"] = directionBands,
         ["units"] = new Dictionary<string, object?>
@@ -1327,6 +1398,8 @@ public static class SurfaceCommands
         },
         ["note"] = "These are the exact direction ranges stored by Civil 3D. The managed API does not report area or percent-of-surface for each range.",
       };
+      if (directionBands.Count == 0) result["emptyReason"] = "surface '" + name + "' has no direction analysis sectors (no triangles yet, or the analysis has not been run)";
+      return result;
     });
   }
 
@@ -1551,11 +1624,12 @@ public static class SurfaceCommands
       }
 
       var outsideCount = samples.Count(s => s.TryGetValue("inside", out var v) && v is bool b && !b);
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["surfaceName"] = name,
         ["method"] = method,
         ["sampleCount"] = samples.Count,
+        ["count"] = samples.Count,
         ["outsideCount"] = outsideCount,
         ["samples"] = samples,
         ["units"] = new Dictionary<string, object?>
@@ -1564,6 +1638,10 @@ public static class SurfaceCommands
           ["vertical"] = units,
         },
       };
+      if (samples.Count == 0) result["emptyReason"] = method == "grid"
+        ? "no sample produced: the boundary polygon excluded every grid point (or gridSpacing exceeds the surface extents)"
+        : "no sample produced: the request contained no sample point";
+      return result;
     });
   }
 

@@ -4,7 +4,7 @@
 # 2026-11-24: 加 -Hosts 参数
 #   （无参数）= 原有全量清理（Inno 卸载走这条路）
 #   -Hosts "1,3" = 只摘掉这几个宿主的接线，relay / 计划任务 / 安装目录一律不动
-#   -CleanUserData = 全量卸载时额外清除 config.json、exchange、server/memory、日志；
+#   -CleanUserData = 全量卸载时额外清除 config.json、exchange、server/memory、user-knowledge、日志；
 #                    默认保留这些用户数据，供重装/恢复使用。
 #
 # 2026-12-06（Bro 实测两个事故）:
@@ -57,6 +57,15 @@ function Test-HasUserData([string]$bundle) {
       (Join-Path $bundle "server\memory\agent-memory.md"),
       (Join-Path $bundle "server\memory\entries.jsonl"))) {
     if ((Test-Path -LiteralPath $mem) -and ((Get-Item -LiteralPath $mem).Length -gt 0)) { return $true }
+  }
+  # 2026-12-10: 用户知识库同样是用户数据。只放了规范、没建过项目的人，
+  # 不能被判成“空壳 bundle”而整目录删掉（user-knowledge 里可能有他多年攒的规范）。
+  foreach ($kb in @((Join-Path $bundle "Contents\user-knowledge"), (Join-Path $bundle "user-knowledge"))) {
+    if (Test-Path -LiteralPath $kb) {
+      $f = Get-ChildItem -LiteralPath $kb -Recurse -File -ErrorAction SilentlyContinue |
+           Where-Object { $_.Name -ne "_README.md" -and $_.Length -gt 0 } | Select-Object -First 1
+      if ($f) { return $true }
+    }
   }
   return $false
 }
@@ -187,6 +196,7 @@ if ($fullUninstall) {
     $userData = @(
       (Join-Path $ROOT "exchange"),
       (Join-Path $ROOT "server\memory"),
+      (Join-Path $ROOT "user-knowledge"),
       (Join-Path $ROOT "config.json"),
       (Join-Path $ROOT "config.json.bak"),
       (Join-Path $ROOT "server\relay-inbox.json"),

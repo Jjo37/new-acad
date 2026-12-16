@@ -19,10 +19,13 @@ public static class PipeNetworkCommands
         .Select(network => ToPipeNetworkSummary(network, transaction))
         .ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["networks"] = networks,
+        ["count"] = networks.Count,
       };
+      if (networks.Count == 0) result["emptyReason"] = "no pipe network in this drawing";
+      return result;
     });
   }
 
@@ -402,7 +405,7 @@ public static class PipeNetworkCommands
     var partName = PluginRuntime.GetRequiredString(parameters, "partName");
     var diameter = PluginRuntime.GetOptionalDouble(parameters, "diameter");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var network = FindPipeNetworkByName(civilDoc, transaction, networkName, OpenMode.ForWrite);
       var startStructureName = PluginRuntime.GetOptionalString(parameters, "startStructure");
@@ -435,6 +438,22 @@ public static class PipeNetworkCommands
         ["pipe"] = ToPipeData(pipe, transaction),
         ["added"] = true,
       };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 回包里的 pipe 名字必须能在管网里按名找到。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var network = FindPipeNetworkByName(civilDoc, vtx, networkName, OpenMode.ForRead);
+      string? pipeName = null;
+      if (dict.TryGetValue("pipe", out var pv) && pv is Dictionary<string, object?> pd && pd.TryGetValue("name", out var nv)) pipeName = nv as string;
+      if (string.IsNullOrWhiteSpace(pipeName))
+        return MutationEvidence.Mark(dict, false, "pipe name missing from the response (cannot verify)");
+      var found = false;
+      try { found = FindPipeByName(network, vtx, pipeName!, OpenMode.ForRead) != null; }
+      catch { found = false; }
+      return MutationEvidence.Mark(dict, found,
+        found ? null : $"pipe '{pipeName}' not found in network '{networkName}' after commit",
+        new Dictionary<string, object?> { ["actualPipeName"] = pipeName, ["actualFound"] = found });
     });
   }
 
@@ -530,6 +549,7 @@ public static class PipeNetworkCommands
       {
         ["partsLists"] = partsLists,
         ["partsListsCount"] = partsLists.Count,
+        ["count"] = partsLists.Count,
       };
       if (debug)
       {
@@ -625,43 +645,50 @@ public static class PipeNetworkCommands
 
   private static Network FindPipeNetworkByName(object civilDoc, Transaction transaction, string name, OpenMode openMode)
   {
+    var names = new List<string?>();
     foreach (var network in EnumeratePipeNetworks(civilDoc, transaction, openMode))
     {
-      if (string.Equals(CivilObjectUtils.GetName(network), name, StringComparison.OrdinalIgnoreCase))
+      var nName = CivilObjectUtils.GetName(network);
+      names.Add(nName);
+      if (string.Equals(nName, name, StringComparison.OrdinalIgnoreCase))
       {
         return network;
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Pipe network '{name}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Pipe network", name, names));
   }
 
   private static Pipe FindPipeByName(Network network, Transaction transaction, string pipeName, OpenMode openMode)
   {
+    var names = new List<string?>();
     foreach (ObjectId objectId in network.GetPipeIds())
     {
       var pipe = CivilObjectUtils.GetRequiredObject<Pipe>(transaction, objectId, openMode);
+      names.Add(pipe.Name);
       if (string.Equals(pipe.Name, pipeName, StringComparison.OrdinalIgnoreCase))
       {
         return pipe;
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Pipe '{pipeName}' was not found in network '{CivilObjectUtils.GetName(network)}'.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Network '{CivilObjectUtils.GetName(network)}': " + CivilObjectUtils.NotFoundHint("Pipe", pipeName, names));
   }
 
   private static Structure FindStructureByName(Network network, Transaction transaction, string structureName, OpenMode openMode)
   {
+    var names = new List<string?>();
     foreach (ObjectId objectId in network.GetStructureIds())
     {
       var structure = CivilObjectUtils.GetRequiredObject<Structure>(transaction, objectId, openMode);
+      names.Add(structure.Name);
       if (string.Equals(structure.Name, structureName, StringComparison.OrdinalIgnoreCase))
       {
         return structure;
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Structure '{structureName}' was not found in network '{CivilObjectUtils.GetName(network)}'.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Network '{CivilObjectUtils.GetName(network)}': " + CivilObjectUtils.NotFoundHint("Structure", structureName, names));
   }
 
   // 2026-10-19: 单个属性读取失败不该让整个方法 INTERNAL_ERROR。
@@ -950,15 +977,18 @@ public static class PipeNetworkCommands
 
   private static ObjectId FindPartsListId(object civilDoc, Transaction transaction, string partsListName)
   {
+    var names = new List<string?>();
     foreach (var partsList in EnumeratePartsLists(civilDoc, transaction))
     {
-      if (string.Equals(CivilObjectUtils.GetName(partsList), partsListName, StringComparison.OrdinalIgnoreCase) && partsList is AcDbObject dbObject)
+      var plName = CivilObjectUtils.GetName(partsList);
+      names.Add(plName);
+      if (string.Equals(plName, partsListName, StringComparison.OrdinalIgnoreCase) && partsList is AcDbObject dbObject)
       {
         return dbObject.ObjectId;
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Parts list '{partsListName}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Parts list", partsListName, names));
   }
 
   private static IEnumerable<object> EnumeratePartsLists(object civilDoc, Transaction transaction)
@@ -1039,6 +1069,7 @@ public static class PipeNetworkCommands
     }
 
     var partsList = CivilObjectUtils.GetRequiredObject<PartsList>(transaction, network.PartsListId, OpenMode.ForRead);
+    var partNames = new List<string?>();
     foreach (ObjectId familyId in partsList.GetPartFamilyIdsByDomain(domain))
     {
       var family = CivilObjectUtils.GetRequiredObject<PartFamily>(transaction, familyId, OpenMode.ForRead);
@@ -1047,13 +1078,16 @@ public static class PipeNetworkCommands
         var sizeId = family[index];
         var size = transaction.GetObject(sizeId, OpenMode.ForRead);
         var sizeName = CivilObjectUtils.GetName(size) ?? CivilObjectUtils.GetStringProperty(size, "Description");
+        partNames.Add(sizeName);
+        if (family.PartSizeCount == 1) partNames.Add(family.Name);
         if (string.Equals(sizeName, partName, StringComparison.OrdinalIgnoreCase)
           || (family.PartSizeCount == 1 && string.Equals(family.Name, partName, StringComparison.OrdinalIgnoreCase)))
           return new NetworkPartIds(familyId, sizeId);
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Exact {domain} size '{partName}' was not found in the parts list for network '{network.Name}'.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
+      $"Network '{network.Name}' ({domain} parts list): " + CivilObjectUtils.NotFoundHint(domain + " part size", partName, partNames));
   }
 
   private static Point3d GetStructureLocation(Transaction transaction, ObjectId structureId, string endpointName)

@@ -108,13 +108,15 @@ public static class FileFormatCommands
                     if (string.IsNullOrEmpty(e.Name)) continue; // 目录条目
                     entries.Add(new Dictionary<string, object?> { ["name"] = e.FullName, ["size"] = e.Length });
                 }
-                return (object?)new Dictionary<string, object?>
+                var zipList = new Dictionary<string, object?>
                 {
                     ["path"] = full,
                     ["entries"] = entries,
                     ["count"] = entries.Count,
                     ["note"] = "Listing complete. To read one entry, pass entry=<name>",
                 };
+                if (entries.Count == 0) zipList["emptyReason"] = "zip archive contains no file entry (empty archive, or it holds only directory entries)";
+                return (object?)zipList;
             }
             // 提取指定条目
             var target = zip.Entries.FirstOrDefault(e => e.FullName == entryName || e.Name == entryName)

@@ -42,12 +42,15 @@ public static class UndoJournalCommands
         ["snapshots"] = snaps,
       });
     }
-    return Task.FromResult<object?>(new Dictionary<string, object?>
+    var result = new Dictionary<string, object?>
     {
       ["count"] = list.Count,
+      ["returned"] = list.Count,
       ["entries"] = list,
       ["note"] = "one entry = one action; revertEntry undoes only that action (created -> erased, deleted/modified -> restored from the side-database snapshot); revertible=false means it cannot be undone and revertBlockedText says why",
-    });
+    };
+    if (list.Count == 0) result["emptyReason"] = "action journal is empty: no undoable action has been recorded in this session yet (the journal only tracks actions with snapshot support)";
+    return Task.FromResult<object?>(result);
   }
 
   // 2026-10-23 (Bro: stale rows pile up with no way out): prune entries that can never be reverted.

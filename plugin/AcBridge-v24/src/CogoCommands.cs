@@ -231,7 +231,7 @@ public static class CogoCommands
       var surveyDoc = GetSurveyDocument(civilDoc);
       if (surveyDoc == null)
       {
-        return new Dictionary<string, object?> { ["databases"] = new List<object>(), ["note"] = "Survey not initialized in this drawing." };
+        return new Dictionary<string, object?> { ["databases"] = new List<object>(), ["count"] = 0, ["note"] = "Survey not initialized in this drawing.", ["emptyReason"] = "survey is not initialized in this drawing (no survey database exists yet; use the Survey tab / survey database tools to create one)" };
       }
 
       var dbs = Civil3DCompatibility.GetPropertyValue(surveyDoc, "Databases")
@@ -247,7 +247,9 @@ public static class CogoCommands
         });
       }
 
-      return new Dictionary<string, object?> { ["databases"] = result };
+      var listResult = new Dictionary<string, object?> { ["databases"] = result, ["count"] = result.Count };
+      if (result.Count == 0) listResult["emptyReason"] = "survey is initialized but exposes no survey database (Databases/SurveyDatabases is empty)";
+      return listResult;
     });
   }
 
@@ -259,7 +261,7 @@ public static class CogoCommands
   {
     _ = PluginRuntime.GetRequiredString(parameters, "name");
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       "Civil 3D 2026 does not document a managed SurveyDatabase create API. No survey database was created; use the Survey toolspace workflow.");
   }
 
@@ -277,7 +279,7 @@ public static class CogoCommands
       var surveyDoc = GetSurveyDocument(civilDoc);
       if (surveyDoc == null)
       {
-        return new Dictionary<string, object?> { ["figures"] = figures, ["note"] = "Survey not initialized." };
+        return new Dictionary<string, object?> { ["figures"] = figures, ["count"] = 0, ["note"] = "Survey not initialized.", ["emptyReason"] = "survey is not initialized in this drawing" };
       }
 
       var dbs = GetSurveyDatabases(surveyDoc);
@@ -305,7 +307,11 @@ public static class CogoCommands
         }
       }
 
-      return new Dictionary<string, object?> { ["figures"] = figures };
+      var figResult = new Dictionary<string, object?> { ["figures"] = figures, ["count"] = figures.Count };
+      if (figures.Count == 0) figResult["emptyReason"] = databaseName != null
+        ? "no survey figure in database '" + databaseName + "' (or no survey database with that name; check listSurveyDatabases)"
+        : "no survey figure in any survey database of this drawing";
+      return figResult;
     });
   }
 
@@ -392,7 +398,9 @@ public static class CogoCommands
         return new Dictionary<string, object?>
         {
           ["observations"] = new List<object>(),
+          ["count"] = 0,
           ["note"] = "Survey not initialized in this drawing.",
+          ["emptyReason"] = "survey is not initialized in this drawing",
         };
       }
 
@@ -449,13 +457,16 @@ public static class CogoCommands
         }
       }
 
-      return new Dictionary<string, object?>
+      var obsResult = new Dictionary<string, object?>
       {
         ["databaseName"] = databaseName,
         ["networkName"] = networkName ?? string.Empty,
         ["observationCount"] = observations.Count,
+        ["count"] = observations.Count,
         ["observations"] = observations,
       };
+      if (observations.Count == 0) obsResult["emptyReason"] = "no survey observation matched (database '" + databaseName + "', network '" + (networkName ?? "any") + "', type '" + (string.IsNullOrWhiteSpace(observationType) ? "any" : observationType) + "')";
+      return obsResult;
     });
   }
 
@@ -468,7 +479,7 @@ public static class CogoCommands
     _ = PluginRuntime.GetRequiredString(parameters, "databaseName");
     _ = PluginRuntime.GetRequiredString(parameters, "networkName");
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       "Civil 3D 2026 does not document a managed survey-network adjustment API. No least-squares method, confidence level, or apply behavior was assumed; use the Survey Network Adjustment workflow.");
   }
 
@@ -487,7 +498,7 @@ public static class CogoCommands
     }
 
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       $"Civil 3D 2026 does not document a managed survey-figure creation API. Figure '{figureName}' was not created from database '{databaseName}'.");
   }
 
@@ -502,7 +513,7 @@ public static class CogoCommands
       ".xml", ".landxml");
     var databaseName = PluginRuntime.GetRequiredString(parameters, "databaseName");
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       $"Civil 3D 2026 does not document a managed survey-database LandXML import API. '{filePath}' was not imported into '{databaseName}'.");
   }
 

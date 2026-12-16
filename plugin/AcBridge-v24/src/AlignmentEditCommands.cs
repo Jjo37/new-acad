@@ -23,7 +23,7 @@ public static class AlignmentEditCommands
     var endX = PluginRuntime.GetRequiredDouble(parameters, "endX");
     var endY = PluginRuntime.GetRequiredDouble(parameters, "endY");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
       var writeAlignment = CivilObjectUtils.GetRequiredObject<Alignment>(
@@ -41,8 +41,33 @@ public static class AlignmentEditCommands
         ["startY"] = startY,
         ["endX"] = endX,
         ["endY"] = endY,
+        ["entityCount"] = entities.Count,
         ["success"] = true,
       };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 实体数量必须 = 目标索引+1，且最后一段的端点对得上。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var aligned = CivilObjectUtils.FindAlignmentByName(civilDoc, vtx, alignmentName);
+      var count = aligned.Entities.Count;
+      var idx = dict.TryGetValue("entityIndex", out var ei) && ei is int i ? i : count - 1;
+      var countOk = count == idx + 1;
+      var geomOk = countOk;
+      var detail = countOk ? null : $"entityCount={count}, expectedIndex={idx}";
+      if (countOk)
+      {
+        var last = aligned.Entities[count - 1];
+        if (last is AlignmentLine line)
+        {
+          geomOk = MutationEvidence.NearPoint2d(line.StartPoint, startX, startY)
+                && MutationEvidence.NearPoint2d(line.EndPoint, endX, endY);
+          if (!geomOk) detail = $"line start={line.StartPoint}, end={line.EndPoint}";
+        }
+      }
+      var verified = countOk && geomOk;
+      return MutationEvidence.Mark(dict, verified, verified ? null : detail,
+        new Dictionary<string, object?> { ["actualEntityCount"] = count });
     });
   }
 
@@ -56,9 +81,8 @@ public static class AlignmentEditCommands
     var radius = PluginRuntime.GetRequiredDouble(parameters, "radius");
 
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
-      $"Cannot add the requested radius-{radius} curve at ({passThroughX}, {passThroughY}): Civil 3D 2026 requires an explicit clockwise direction or additional geometry. " +
-      "The current tool schema does not provide enough information, so no curve was created.");
+      "CIVIL3D.NOT_SUPPORTED",
+      $"alignmentAddCurve cannot add the requested radius-{radius} curve at ({passThroughX}, {passThroughY}): Civil 3D 2026 requires an explicit clockwise direction or additional geometry, and this tool schema does not provide enough information. No curve was created; use the Alignment Layout Tools or pass the constraints through a reviewed workflow.");
   }
 
   // ─── alignmentAddSpiral ───────────────────────────────────────────────────
@@ -74,9 +98,8 @@ public static class AlignmentEditCommands
     var length = PluginRuntime.GetRequiredDouble(parameters, "length");
 
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
-      $"Cannot add {spiralType} spiral '{alignmentName}' from ({startX}, {startY}) with radii {startRadius}/{endRadius} and length {length}: " +
-      "the Civil 3D 2026 AddFixedSpiral overloads require a previous entity id and additional geometric constraints not present in this tool schema. No spiral was created.");
+      "CIVIL3D.NOT_SUPPORTED",
+      $"alignmentAddSpiral cannot add {spiralType} spiral '{alignmentName}' from ({startX}, {startY}) with radii {startRadius}/{endRadius} and length {length}: the Civil 3D 2026 AddFixedSpiral overloads require a previous entity id and additional geometric constraints not present in this tool schema. No spiral was created; use the Alignment Layout Tools.");
   }
 
   // ─── alignmentDeleteEntity ────────────────────────────────────────────────
@@ -86,7 +109,7 @@ public static class AlignmentEditCommands
     var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
     var entityIndex = (int)(PluginRuntime.GetRequiredDouble(parameters, "entityIndex"));
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
       var writeAlignment = CivilObjectUtils.GetRequiredObject<Alignment>(
@@ -108,8 +131,21 @@ public static class AlignmentEditCommands
         ["alignmentName"] = alignment.Name,
         ["operation"] = "delete_entity",
         ["deletedEntityIndex"] = entityIndex,
+        ["beforeCount"] = count,
         ["success"] = true,
       };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 实体数量必须正好下降 1。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var aligned = CivilObjectUtils.FindAlignmentByName(civilDoc, vtx, alignmentName);
+      var count = aligned.Entities.Count;
+      var before = dict.TryGetValue("beforeCount", out var bc) && bc is int b ? b : -1;
+      var verified = before > 0 && count == before - 1;
+      return MutationEvidence.Mark(dict, verified,
+        verified ? null : $"entityCount={count}, beforeCount={before}",
+        new Dictionary<string, object?> { ["actualEntityCount"] = count });
     });
   }
 
@@ -208,7 +244,7 @@ public static class AlignmentEditCommands
     var offsetName = PluginRuntime.GetRequiredString(parameters, "offsetName");
     var offset = PluginRuntime.GetRequiredDouble(parameters, "offset");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var baseAlignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
       var layerId = LookupUtils.GetLayerId(database, transaction, PluginRuntime.GetOptionalString(parameters, "layer"));
@@ -239,6 +275,22 @@ public static class AlignmentEditCommands
         ["handle"] = CivilObjectUtils.GetHandle(offsetAlignment),
         ["success"] = true,
       };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 新路线真存在，名字一致，且至少有一段几何。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var found = CivilObjectUtils.FindAlignmentByName(civilDoc, vtx, offsetName);
+      var nameOk = string.Equals(found.Name, offsetName, StringComparison.OrdinalIgnoreCase);
+      var hasGeometry = found.Entities.Count > 0;
+      var verified = nameOk && hasGeometry;
+      return MutationEvidence.Mark(dict, verified,
+        verified ? null : $"name={found.Name}, entityCount={found.Entities.Count}",
+        new Dictionary<string, object?>
+        {
+          ["actualName"] = found.Name,
+          ["actualEntityCount"] = found.Entities.Count,
+        });
     });
   }
 

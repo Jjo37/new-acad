@@ -62,7 +62,11 @@ public static partial class EditCommands
     var radius = PluginRuntime.GetRequiredDouble(parameters, "radius");
     var h1 = PluginRuntime.GetRequiredString(parameters, "handle1");
     var h2 = PluginRuntime.GetRequiredString(parameters, "handle2");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double filletRadius = -1;
+    Point3d filletT1 = default;
+    Point3d filletT2 = default;
+    var filletArc = "";
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var modelSpace = ModelSpace(transaction, database);
       CornerPrep(transaction, database, h1, h2, out var l1, out var l2, out var corner, out var d1, out var d2, out var theta);
@@ -81,6 +85,10 @@ public static partial class EditCommands
         : new Arc(center, Vector3d.ZAxis, radius, a2, a1);
       modelSpace.AppendEntity(arc);
       transaction.AddNewlyCreatedDBObject(arc, true);
+      filletRadius = radius;
+      filletT1 = t1;
+      filletT2 = t2;
+      filletArc = CivilObjectUtils.GetHandle(arc);
       TrimLineTo(l1, corner, t1);
       TrimLineTo(l2, corner, t2);
 
@@ -92,6 +100,24 @@ public static partial class EditCommands
         ["tangentPoints"] = new[] { new[] { t1.X, t1.Y, t1.Z }, new[] { t2.X, t2.Y, t2.Z } },
         ["arcHandle"] = CivilObjectUtils.GetHandle(arc),
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, filletArc, out var arcEnt) || arcEnt is not Arc arc2)
+        return MutationEvidence.Mark(dict, false, "fillet arc missing after commit");
+      var radiusOk = MutationEvidence.Near(arc2.Radius, filletRadius, 1e-4);
+      var onT1 = MutationEvidence.NearPoint(arc2.StartPoint, filletT1, 1e-3) || MutationEvidence.NearPoint(arc2.EndPoint, filletT1, 1e-3);
+      var onT2 = MutationEvidence.NearPoint(arc2.StartPoint, filletT2, 1e-3) || MutationEvidence.NearPoint(arc2.EndPoint, filletT2, 1e-3);
+      var linesTrimmed = true;
+      foreach (var spec in new[] { (H: h1, T: filletT1), (H: h2, T: filletT2) })
+      {
+        if (!MutationEvidence.TryResolve(database, vtx, spec.H, out var le) || le is not Curve lc) { linesTrimmed = false; continue; }
+        if (!MutationEvidence.NearPoint(lc.StartPoint, spec.T, 1e-3) && !MutationEvidence.NearPoint(lc.EndPoint, spec.T, 1e-3)) linesTrimmed = false;
+      }
+      var ok = radiusOk && onT1 && onT2 && linesTrimmed;
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "arcRadius=" + arc2.Radius + " (want " + filletRadius + "), onTangent1=" + onT1 + ", onTangent2=" + onT2 + ", linesTrimmed=" + linesTrimmed,
+        new Dictionary<string, object?> { ["actualArcRadius"] = arc2.Radius, ["actualOnTangentPoints"] = onT1 && onT2, ["actualLinesTrimmed"] = linesTrimmed });
     });
   }
 
@@ -102,7 +128,10 @@ public static partial class EditCommands
     var dist2 = PluginRuntime.GetRequiredDouble(parameters, "distance2");
     var h1 = PluginRuntime.GetRequiredString(parameters, "handle1");
     var h2 = PluginRuntime.GetRequiredString(parameters, "handle2");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        var chamferHandle = "";
+    Point3d chamferT1 = default;
+    Point3d chamferT2 = default;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var modelSpace = ModelSpace(transaction, database);
       CornerPrep(transaction, database, h1, h2, out var l1, out var l2, out var corner, out var d1, out var d2, out _);
@@ -111,6 +140,9 @@ public static partial class EditCommands
       using var line = new Line(t1, t2);
       modelSpace.AppendEntity(line);
       transaction.AddNewlyCreatedDBObject(line, true);
+      chamferHandle = CivilObjectUtils.GetHandle(line);
+      chamferT1 = t1;
+      chamferT2 = t2;
       TrimLineTo(l1, corner, t1);
       TrimLineTo(l2, corner, t2);
       return new Dictionary<string, object?>
@@ -120,6 +152,22 @@ public static partial class EditCommands
         ["chamferLineHandle"] = CivilObjectUtils.GetHandle(line),
         ["points"] = new[] { new[] { t1.X, t1.Y, t1.Z }, new[] { t2.X, t2.Y, t2.Z } },
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, chamferHandle, out var chEnt) || chEnt is not Curve cl2)
+        return MutationEvidence.Mark(dict, false, "chamfer line missing after commit");
+      var endsOk = (MutationEvidence.NearPoint(cl2.StartPoint, chamferT1, 1e-3) && MutationEvidence.NearPoint(cl2.EndPoint, chamferT2, 1e-3))
+                 || (MutationEvidence.NearPoint(cl2.StartPoint, chamferT2, 1e-3) && MutationEvidence.NearPoint(cl2.EndPoint, chamferT1, 1e-3));
+      var linesTrimmed = true;
+      foreach (var spec in new[] { (H: h1, T: chamferT1), (H: h2, T: chamferT2) })
+      {
+        if (!MutationEvidence.TryResolve(database, vtx, spec.H, out var le) || le is not Curve lc) { linesTrimmed = false; continue; }
+        if (!MutationEvidence.NearPoint(lc.StartPoint, spec.T, 1e-3) && !MutationEvidence.NearPoint(lc.EndPoint, spec.T, 1e-3)) linesTrimmed = false;
+      }
+      var ok = endsOk && linesTrimmed;
+      return MutationEvidence.Mark(dict, ok, ok ? null : "chamfer line endsOk=" + endsOk + ", linesTrimmed=" + linesTrimmed,
+        new Dictionary<string, object?> { ["actualLength"] = cl2.GetDistanceAtParameter(cl2.EndParam) - cl2.GetDistanceAtParameter(cl2.StartParam), ["actualEndsAtChamferPoints"] = endsOk, ["actualLinesTrimmed"] = linesTrimmed });
     });
   }
 
@@ -146,7 +194,10 @@ public static partial class EditCommands
     }
     bool InWin(double x, double y) => !HasWin || (x >= x1 && x <= x2 && y >= y1 && y <= y2);
 
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    // 期望值 = 写前快照 + 位移规则；提交后逐顶点回读比对
+    var expectedPoints = new Dictionary<string, Point3d[]>();
+    var expectedExtents = new Dictionary<string, double[]>();
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var movedVertices = 0; var movedEntities = 0; var skipped = new List<string>();
       foreach (var h in handles)
@@ -156,22 +207,39 @@ public static partial class EditCommands
         {
           case Line line:
             var sp = line.StartPoint; var ep = line.EndPoint; var cnt = 0;
-            if (InWin(sp.X, sp.Y)) { line.StartPoint = new Point3d(sp.X + dx, sp.Y + dy, sp.Z); cnt++; }
-            if (InWin(ep.X, ep.Y)) { line.EndPoint = new Point3d(ep.X + dx, ep.Y + dy, ep.Z); cnt++; }
+            var sMove = InWin(sp.X, sp.Y); var eMove = InWin(ep.X, ep.Y);
+            var esp = new Point3d(sMove ? sp.X + dx : sp.X, sMove ? sp.Y + dy : sp.Y, sp.Z);
+            var eep = new Point3d(eMove ? ep.X + dx : ep.X, eMove ? ep.Y + dy : ep.Y, ep.Z);
+            if (sMove) { line.StartPoint = esp; cnt++; }
+            if (eMove) { line.EndPoint = eep; cnt++; }
+            expectedPoints[h] = new[] { esp, eep };
             movedVertices += cnt; if (cnt > 0) movedEntities++; break;
           case Polyline pl:
             var pc = 0;
+            var epts = new Point3d[pl.NumberOfVertices];
             for (var i = 0; i < pl.NumberOfVertices; i++)
             {
               var p = pl.GetPoint2dAt(i);
-              if (InWin(p.X, p.Y)) { pl.SetPointAt(i, new Point2d(p.X + dx, p.Y + dy)); pc++; }
+              var pm = InWin(p.X, p.Y);
+              epts[i] = new Point3d(pm ? p.X + dx : p.X, pm ? p.Y + dy : p.Y, 0);
+              if (pm) { pl.SetPointAt(i, new Point2d(p.X + dx, p.Y + dy)); pc++; }
             }
+            expectedPoints[h] = epts;
             movedVertices += pc; if (pc > 0) movedEntities++; break;
           case DBPoint dp:
-            if (InWin(dp.Position.X, dp.Position.Y)) { dp.Position = new Point3d(dp.Position.X + dx, dp.Position.Y + dy, dp.Position.Z); movedVertices++; movedEntities++; }
+            var dpMove = InWin(dp.Position.X, dp.Position.Y);
+            var ep2 = new Point3d(dpMove ? dp.Position.X + dx : dp.Position.X, dpMove ? dp.Position.Y + dy : dp.Position.Y, dp.Position.Z);
+            expectedPoints[h] = new[] { ep2 };
+            if (dpMove) { dp.Position = ep2; movedVertices++; movedEntities++; }
             break;
           default:
-            if (!HasWin) { ent.TransformBy(Matrix3d.Displacement(new Vector3d(dx, dy, 0))); movedEntities++; }
+            if (!HasWin)
+            {
+              var bb = ent.GeometricExtents;
+              expectedExtents[h] = new[] { bb.MinPoint.X + dx, bb.MinPoint.Y + dy, bb.MaxPoint.X + dx, bb.MaxPoint.Y + dy };
+              ent.TransformBy(Matrix3d.Displacement(new Vector3d(dx, dy, 0)));
+              movedEntities++;
+            }
             else skipped.Add(h + "(" + ent.GetType().Name + ")");
             break;
         }
@@ -184,9 +252,37 @@ public static partial class EditCommands
         ["window"] = HasWin ? new[] { x1, y1, x2, y2 } : null,
         ["skipped"] = skipped,
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var verifiedEntities = 0; var mismatched = 0; var detail = new List<string>();
+      const double tol = 1e-6;
+      foreach (var kv in expectedPoints)
+      {
+        if (!MutationEvidence.TryResolve(database, vtx, kv.Key, out var ent)) { mismatched++; detail.Add(kv.Key + ":missing"); continue; }
+        var exp = kv.Value; var got = new List<Point3d>();
+        if (ent is Line ln) { got.Add(ln.StartPoint); got.Add(ln.EndPoint); }
+        else if (ent is Polyline pl2) { for (var i = 0; i < pl2.NumberOfVertices; i++) { var p = pl2.GetPoint2dAt(i); got.Add(new Point3d(p.X, p.Y, 0)); } }
+        else if (ent is DBPoint dp2) got.Add(dp2.Position);
+        else { mismatched++; detail.Add(kv.Key + ":type"); continue; }
+        var same = got.Count == exp.Length;
+        for (var i = 0; same && i < exp.Length; i++)
+          if (System.Math.Abs(got[i].X - exp[i].X) > tol || System.Math.Abs(got[i].Y - exp[i].Y) > tol) same = false;
+        if (same) verifiedEntities++; else { mismatched++; detail.Add(kv.Key + ":vertex"); }
+      }
+      foreach (var kv in expectedExtents)
+      {
+        if (!MutationEvidence.TryResolve(database, vtx, kv.Key, out var ent)) { mismatched++; detail.Add(kv.Key + ":missing"); continue; }
+        var bb = ent.GeometricExtents; var e = kv.Value;
+        var same = System.Math.Abs(bb.MinPoint.X - e[0]) < 1e-3 && System.Math.Abs(bb.MinPoint.Y - e[1]) < 1e-3
+                && System.Math.Abs(bb.MaxPoint.X - e[2]) < 1e-3 && System.Math.Abs(bb.MaxPoint.Y - e[3]) < 1e-3;
+        if (same) verifiedEntities++; else { mismatched++; detail.Add(kv.Key + ":extents"); }
+      }
+      var ok = verifiedEntities > 0 && mismatched == 0;
+      return MutationEvidence.Mark(dict, ok, ok ? null : "verified=" + verifiedEntities + ", mismatched=" + mismatched + (detail.Count > 0 ? " (" + string.Join(",", detail) + ")" : ""),
+        new Dictionary<string, object?> { ["actualVerifiedEntities"] = verifiedEntities, ["actualMismatched"] = mismatched });
     });
   }
-
   // ── DIMANGULAR：自研（无 AngularDimension 类）→ 圆弧 + 角度文字 ──────────
   internal static Task<object?> DimAngularGeoAsync(JsonObject? parameters)
   {
@@ -194,12 +290,14 @@ public static partial class EditCommands
     var h2 = PluginRuntime.GetRequiredString(parameters, "handle2");
     var dimX = PluginRuntime.GetRequiredDouble(parameters, "dimX");
     var dimY = PluginRuntime.GetRequiredDouble(parameters, "dimY");
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    double dimArcRadius = -1;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var modelSpace = ModelSpace(transaction, database);
       CornerPrep(transaction, database, h1, h2, out _, out _, out var corner, out var d1, out var d2, out var theta);
       var deg = theta * 180.0 / System.Math.PI;
       var r = System.Math.Max(corner.DistanceTo(new Point3d(dimX, dimY, corner.Z)), 1e-6);
+      dimArcRadius = r;
       var a1 = System.Math.Atan2(d1.Y, d1.X);
       var a2 = System.Math.Atan2(d2.Y, d2.X);
       var ccw = (a2 - a1) % (2 * System.Math.PI); if (ccw < 0) ccw += 2 * System.Math.PI;
@@ -226,13 +324,30 @@ public static partial class EditCommands
         ["arcHandle"] = CivilObjectUtils.GetHandle(arc),
         ["textHandle"] = CivilObjectUtils.GetHandle(txt),
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var arcHandle = dict.TryGetValue("arcHandle", out var ah) ? ah as string : null;
+      var textHandle = dict.TryGetValue("textHandle", out var th) ? th as string : null;
+      if (string.IsNullOrEmpty(arcHandle) || string.IsNullOrEmpty(textHandle))
+        return MutationEvidence.Mark(dict, false, "response carries no arc/text handle");
+      if (!MutationEvidence.TryResolve(database, vtx, arcHandle, out var arcEnt) || arcEnt is not Arc arc)
+        return MutationEvidence.Mark(dict, false, "angle arc missing after commit");
+      if (!MutationEvidence.TryResolve(database, vtx, textHandle, out var txtEnt) || txtEnt is not DBText txt)
+        return MutationEvidence.Mark(dict, false, "angle text missing after commit");
+      var reported = dict.TryGetValue("angleDeg", out var ad) && ad is double dd ? dd : double.NaN;
+      var wanted = reported.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "\u00B0";
+      var ok = MutationEvidence.Near(arc.Radius, dimArcRadius, 1e-4) && string.Equals(txt.TextString, wanted, StringComparison.Ordinal);
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "arc radius=" + arc.Radius + " (expected " + dimArcRadius + "), text='" + txt.TextString + "' (expected '" + wanted + "')",
+        new Dictionary<string, object?> { ["actualArcRadius"] = arc.Radius, ["actualText"] = txt.TextString });
     });
   }
 
   // ── SECTIONPLANE：真 API Section（原 _.SECTIONPLANE 命令壳）────────────
   internal static Task<object?> SectionPlaneGeoAsync(JsonObject? parameters)
   {
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var modelSpace = ModelSpace(transaction, database);
       var pts = new Point3dCollection();
@@ -264,6 +379,16 @@ public static partial class EditCommands
         ["handle"] = CivilObjectUtils.GetHandle(section),
         ["vertices"] = pts.Count,
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var sh = dict.TryGetValue("handle", out var hv) ? hv as string : null;
+      if (string.IsNullOrEmpty(sh)) return MutationEvidence.Mark(dict, false, "response carries no section handle");
+      if (!MutationEvidence.TryResolve(database, vtx, sh, out var sec) || sec == null)
+        return MutationEvidence.Mark(dict, false, "section object missing after commit");
+      var isSection = sec is Section;
+      return MutationEvidence.Mark(dict, isSection, isSection ? null : "created object is " + sec.GetType().Name + ", not a Section",
+        new Dictionary<string, object?> { ["actualType"] = sec.GetType().Name });
     });
   }
 }

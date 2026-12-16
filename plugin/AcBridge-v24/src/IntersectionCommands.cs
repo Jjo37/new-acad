@@ -41,7 +41,9 @@ public static class IntersectionCommands
         });
       }
 
-      return new Dictionary<string, object?> { ["intersections"] = intersections };
+      var result = new Dictionary<string, object?> { ["intersections"] = intersections, ["count"] = intersections.Count };
+      if (intersections.Count == 0) result["emptyReason"] = "no intersection in this drawing";
+      return result;
     });
   }
 
@@ -54,7 +56,7 @@ public static class IntersectionCommands
     _ = PluginRuntime.GetRequiredString(parameters, "intersectingRoadProfile");
 
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       "Civil 3D 2026 does not expose an Intersection.Create method in the managed .NET API. No intersection or related corridor data was created; use the Civil 3D Create Intersection command for this operation.");
   }
 

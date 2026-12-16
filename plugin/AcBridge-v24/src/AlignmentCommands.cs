@@ -18,10 +18,14 @@ public static class AlignmentCommands
         alignments.Add(ToAlignmentSummary(alignment));
       }
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["alignments"] = alignments,
+        ["count"] = alignments.Count,
       };
+      // 2026-12-12 P1: 空结果必须说得清「为什么空」——没建过 vs 读不到。
+      if (alignments.Count == 0) result["emptyReason"] = "no alignment in this drawing";
+      return result;
     });
   }
 
@@ -136,7 +140,7 @@ public static class AlignmentCommands
         });
       }
 
-      return new Dictionary<string, object?> { ["samples"] = samples };
+      return new Dictionary<string, object?> { ["samples"] = samples, ["count"] = samples.Count, ["returned"] = samples.Count };
     });
   }
 
@@ -176,7 +180,7 @@ public static class AlignmentCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "createAlignment requires 'handle' (existing polyline) or at least two 'points'.");
     }
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
       var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
@@ -195,9 +199,24 @@ public static class AlignmentCommands
         var bulgesNode = PluginRuntime.GetParameter(parameters, "bulges") as JsonArray;
         for (var index = 0; index < pointsNode!.Count; index++)
         {
-          if (pointsNode[index] is not JsonObject point)
+          // 2026-12-12 真机：旧实现只认 {x,y} 对象，传 [x,y] 时 **静默 continue** →
+          // 建出一条 0 顶点的多段线 → 空路线（length 0, entityCount 0）却回 created:true。
+          // createPolyline 在 P33 已经修过同样的问题，这里是对齐。
+          double px, py;
+          if (pointsNode[index] is JsonObject point)
           {
-            continue;
+            px = PluginRuntime.GetRequiredDoubleFromNode(point["x"], $"points[{index}].x");
+            py = PluginRuntime.GetRequiredDoubleFromNode(point["y"], $"points[{index}].y");
+          }
+          else if (pointsNode[index] is JsonArray arr && arr.Count >= 2)
+          {
+            px = PluginRuntime.GetRequiredDoubleFromNode(arr[0], $"points[{index}][0]");
+            py = PluginRuntime.GetRequiredDoubleFromNode(arr[1], $"points[{index}][1]");
+          }
+          else
+          {
+            throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+              $"points[{index}] must be {{x,y}} or [x,y] (nothing was created).");
           }
 
           double bulge = 0;
@@ -205,9 +224,13 @@ public static class AlignmentCommands
           {
             bulge = PluginRuntime.GetRequiredDoubleFromNode(bulgesNode[index], $"bulges[{index}]");
           }
-          polyline.AddVertexAt(index, new Point2d(
-            PluginRuntime.GetRequiredDoubleFromNode(point["x"], $"points[{index}].x"),
-            PluginRuntime.GetRequiredDoubleFromNode(point["y"], $"points[{index}].y")), bulge, 0, 0);
+          polyline.AddVertexAt(polyline.NumberOfVertices, new Point2d(px, py), bulge, 0, 0);
+        }
+
+        if (polyline.NumberOfVertices < 2)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"createAlignment needs at least 2 usable points; only {polyline.NumberOfVertices} were parsed (nothing was created).");
         }
 
         polylineId = modelSpace.AppendEntity(polyline);
@@ -237,6 +260,22 @@ public static class AlignmentCommands
         ["handle"] = CivilObjectUtils.GetHandle(alignment),
         ["created"] = true,
       };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 路线里真的右几何（有实体且长度 > 0）。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      var civilDoc = CivilSupport.RequireDocument();
+      var created = CivilObjectUtils.FindAlignmentByName(civilDoc, vtx, name);
+      var entityCount = created.Entities.Count;
+      var length = created.Length;
+      var verified = entityCount >= 1 && length > 0;
+      return MutationEvidence.Mark(dict, verified,
+        verified ? null : $"entityCount={entityCount}, length={length}",
+        new Dictionary<string, object?>
+        {
+          ["actualEntityCount"] = entityCount,
+          ["actualLength"] = length,
+        });
     });
   }
 

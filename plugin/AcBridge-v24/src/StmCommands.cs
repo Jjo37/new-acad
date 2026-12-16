@@ -44,7 +44,9 @@ public static class StmCommands
       return new Dictionary<string, object?>
       {
         ["command"] = "ExportSSA",
-        ["status"] = "initiated",
+        ["status"] = "dialog",
+        ["verified"] = false,
+        ["verificationDetail"] = "ExportSSA opens a modal dialog and writes the file itself, so this call cannot prove an .STM file exists; ask the user to confirm the saved path, then check it with listDirectory/readFile.",
         ["message"] = "ExportSSA dialog opened. Choose a location to save the .STM file.",
         ["notes"] = new List<string>
         {
@@ -138,11 +140,8 @@ public static class StmCommands
   // ──────────────────────────────────────────────
   public static Task<object?> ListSsaCapabilitiesAsync()
   {
-    return Task.FromResult<object?>(new Dictionary<string, object?>
+    var operations = new List<Dictionary<string, object?>>
     {
-      ["domain"] = "storm_sanitary_analysis",
-      ["operations"] = new List<Dictionary<string, object?>>
-      {
         new()
         {
           ["name"] = "export_stm",
@@ -167,7 +166,12 @@ public static class StmCommands
           ["description"] = "Opens the Storm and Sanitary Analysis dialog for gravity network analysis.",
           ["dialogRequired"] = true,
         },
-      },
+    };
+    return Task.FromResult<object?>(new Dictionary<string, object?>
+    {
+      ["domain"] = "storm_sanitary_analysis",
+      ["operations"] = operations,
+      ["count"] = operations.Count,
       ["notes"] = new List<string>
       {
         "STM import/export commands open dialogs that require user interaction for file selection.",

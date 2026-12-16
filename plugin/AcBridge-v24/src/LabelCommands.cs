@@ -25,11 +25,14 @@ public static class LabelCommands
         })
         .ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["objectType"] = objectType,
         ["styles"] = styleItems,
+        ["count"] = styleItems.Count,
       };
+      if (styleItems.Count == 0) result["emptyReason"] = "no label style for objectType '" + objectType + "' in this drawing";
+      return result;
     });
   }
 
@@ -54,12 +57,31 @@ public static class LabelCommands
         })
         .ToList();
 
-      return new Dictionary<string, object?>
+      // 2026-12-12 真机：addLabel 建出来的站距标注是"标组"，GetLabelIds 看不到 —— 只有 count=0 会让调用方
+      // 以为什么都没建。这里把标组数量一并报出，空结果也说明"可能是标组"。
+      var groupCount = 0;
+      try
+      {
+        var groups = CivilObjectUtils.InvokeMethod(target, "GetLabelGroupIds") ?? GetNamedMemberValue(target, "LabelGroupIds");
+        foreach (var gid in CivilObjectUtils.ToObjectIds(groups)) if (gid != ObjectId.Null) groupCount++;
+      }
+      catch { groupCount = 0; }
+
+      var result = new Dictionary<string, object?>
       {
         ["objectType"] = objectType,
         ["objectName"] = objectName,
         ["labels"] = labels,
+        ["count"] = labels.Count,
+        ["labelGroupCount"] = groupCount,
       };
+      if (labels.Count == 0)
+      {
+        result["emptyReason"] = groupCount > 0
+          ? "no individual label ids are exposed for " + objectType + " '" + objectName + "', but " + groupCount + " label group(s) exist (station labels are created as groups)"
+          : "no label on " + objectType + " '" + objectName + "'";
+      }
+      return result;
     });
   }
 
@@ -213,7 +235,7 @@ public static class LabelCommands
     var y = PluginRuntime.GetOptionalDouble(parameters, "y");
     if (styleName == null && textOverride == null && !x.HasValue && !y.HasValue)
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "editLabel requires at least one of: styleName/textOverride/x/y");
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var id = database.GetObjectId(false, new Autodesk.AutoCAD.DatabaseServices.Handle(long.Parse(handle, System.Globalization.NumberStyles.HexNumber)), 0);
       if (id.IsNull) return new Dictionary<string, object?> { ["error"] = "not found: " + handle };
@@ -249,6 +271,20 @@ public static class LabelCommands
         ["applied"] = applied,
         ["styleName"] = ResolveObjectName(transaction, label.StyleId),
       };
+    }, (database, vtx, raw) =>
+    {
+      // 2026-12-12 P1: 回读 —— 文字覆盖真的写进标注（不只是“我调了 API”）。
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (dict.ContainsKey("error")) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, handle, out var ent) || ent is not Autodesk.Civil.DatabaseServices.Label lab)
+        return MutationEvidence.Mark(dict, false, "label not found after commit");
+      var actualText = CivilObjectUtils.GetStringProperty(lab, "TextOverride");
+      if (textOverride == null)
+        return MutationEvidence.Mark(dict, true, null, new Dictionary<string, object?> { ["actualTextOverride"] = actualText });
+      var ok = string.Equals(actualText ?? string.Empty, textOverride, StringComparison.Ordinal);
+      return MutationEvidence.Mark(dict, ok,
+        ok ? null : "text override is '" + (actualText ?? "") + "', expected '" + textOverride + "'",
+        new Dictionary<string, object?> { ["actualTextOverride"] = actualText });
     });
   }
 
@@ -261,20 +297,23 @@ public static class LabelCommands
 
     if (string.Equals(objectType, "profile", StringComparison.OrdinalIgnoreCase))
     {
+      var profileNames = new List<string?>();
       foreach (ObjectId alignmentId in ((Autodesk.Civil.ApplicationServices.CivilDocument)civilDoc).GetAlignmentIds())
       {
         var alignment = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Alignment>(transaction, alignmentId, OpenMode.ForRead);
         foreach (ObjectId profileId in alignment.GetProfileIds())
         {
           var profile = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, profileId, openMode);
-          if (string.Equals(CivilObjectUtils.GetName(profile), objectName, StringComparison.OrdinalIgnoreCase))
+          var pName = CivilObjectUtils.GetName(profile);
+          profileNames.Add(pName);
+          if (string.Equals(pName, objectName, StringComparison.OrdinalIgnoreCase))
           {
             return profile;
           }
         }
       }
 
-      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Profile '{objectName}' was not found.");
+      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Profile", objectName, profileNames));
     }
 
     if (string.Equals(objectType, "surface", StringComparison.OrdinalIgnoreCase))
@@ -302,34 +341,40 @@ public static class LabelCommands
 
   private static DBObject ResolvePipeNetwork(object civilDoc, Transaction transaction, string objectName, OpenMode openMode)
   {
+    var netNames = new List<string?>();
     foreach (var objectId in GetPipeNetworkIds(civilDoc))
     {
       var network = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, objectId, openMode);
-      if (string.Equals(CivilObjectUtils.GetName(network), objectName, StringComparison.OrdinalIgnoreCase))
+      var nn = CivilObjectUtils.GetName(network);
+      netNames.Add(nn);
+      if (string.Equals(nn, objectName, StringComparison.OrdinalIgnoreCase))
       {
         return network;
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Pipe network '{objectName}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Pipe network", objectName, netNames));
   }
 
   private static DBObject ResolvePipeObject(object civilDoc, Transaction transaction, string objectName, OpenMode openMode, bool pipe)
   {
+    var partNames = new List<string?>();
     foreach (var networkId in GetPipeNetworkIds(civilDoc))
     {
       var network = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, networkId, OpenMode.ForRead);
       foreach (var objectId in GetPipeRelatedObjectIds(network, pipe))
       {
         var dbObject = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, objectId, openMode);
-        if (string.Equals(CivilObjectUtils.GetName(dbObject), objectName, StringComparison.OrdinalIgnoreCase))
+        var pn = CivilObjectUtils.GetName(dbObject);
+        partNames.Add(pn);
+        if (string.Equals(pn, objectName, StringComparison.OrdinalIgnoreCase))
         {
           return dbObject;
         }
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"{(pipe ? "Pipe" : "Structure")} '{objectName}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint(pipe ? "Pipe" : "Structure", objectName, partNames));
   }
 
   private static IEnumerable<ObjectId> GetPipeNetworkIds(object civilDoc)

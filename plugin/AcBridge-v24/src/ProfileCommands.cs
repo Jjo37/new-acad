@@ -18,11 +18,14 @@ public static class ProfileCommands
         .Select(ToProfileSummary)
         .ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["alignmentName"] = alignment.Name,
         ["profiles"] = profiles,
+        ["count"] = profiles.Count,
       };
+      if (profiles.Count == 0) result["emptyReason"] = "alignment '" + alignment.Name + "' has no profile";
+      return result;
     });
   }
 
@@ -149,6 +152,7 @@ public static class ProfileCommands
         ["mode"] = explicitStations != null ? "stations" : "interval",
         ["interval"] = interval,
         ["sampleCount"] = samples.Count,
+        ["count"] = samples.Count,
         ["requestedCount"] = explicitStations != null ? explicitStations.Count : (int?)null,
         ["profileStartStation"] = profile.StartingStation,
         ["profileEndStation"] = profile.EndingStation,

@@ -85,16 +85,25 @@ internal static class CivilInfoCommands
         catch (System.Exception ex) { failed.Add(new Dictionary<string, object?> { ["handle"] = h, ["error"] = ex.GetType().Name + ": " + ex.Message }); }
       }
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["source"] = source,
         ["requested"] = wanted.Count,
         ["count"] = items.Count,
+        ["returned"] = items.Count,
         ["truncated"] = truncated,
         ["maxCount"] = maxCount,
         ["items"] = items,
         ["failed"] = failed,
       };
+      // 2026-12-12 P1: 空结果说清原因（没选中 / 全部 handle 解析不到）。
+      if (items.Count == 0)
+      {
+        if (wanted.Count == 0) result["emptyReason"] = source == "selection" ? "no selection (nothing is selected)" : "no handles given and nothing is selected";
+        else if (failed.Count >= wanted.Count) result["emptyReason"] = "none of " + wanted.Count + " handles resolved to a Civil object";
+        else result["emptyReason"] = "no Civil object info produced";
+      }
+      return result;
     });
   }
 

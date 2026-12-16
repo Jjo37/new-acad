@@ -51,13 +51,17 @@ public static partial class AcadCommands
     var ay = axisArr != null && axisArr.Count > 1 ? (axisArr[1]?.GetValue<double>() ?? 0) : 0;
     var az = axisArr != null && axisArr.Count > 2 ? (axisArr[2]?.GetValue<double>() ?? 1) : 1;
 
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        var helixHandle = "";
+
+    double helixTurns = -1;
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var axisVec = new Vector3d(ax, ay, az);
       if (axisVec.Length < 1e-9)
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "axis must not be zero length.");
 
       var turns = turnsOpt ?? (height / turnHeightOpt!.Value);
+      helixTurns = turns;
       var turnHeight = turnHeightOpt ?? (height / turns);
 
       var helix = new Helix();
@@ -89,9 +93,10 @@ public static partial class AcadCommands
 
       var created = CivilObjectUtils.GetRequiredObject<Helix>(transaction, id, OpenMode.ForRead);
       var extents = created.GeometricExtents;
+      helixHandle = CivilObjectUtils.GetHandle(created);
       return (object?)new Dictionary<string, object?>
       {
-        ["handle"] = CivilObjectUtils.GetHandle(created),
+        ["handle"] = helixHandle,
         ["type"] = "Helix",
         ["turns"] = Math.Round(turns, 6),
         ["turnHeight"] = Math.Round(turnHeight, 6),
@@ -100,6 +105,18 @@ public static partial class AcadCommands
         // measured, not echoed: proves the curve really rose by `height`
         ["measuredHeight"] = Math.Round(extents.MaxPoint.Z - extents.MinPoint.Z, 6),
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (!MutationEvidence.TryResolve(database, vtx, helixHandle, out var ent) || ent is not Helix hx)
+        return MutationEvidence.Mark(dict, false, "helix missing after commit");
+      var problems = new List<string>();
+      if (!MutationEvidence.Near(hx.Turns, helixTurns, 1e-4)) problems.Add("turns=" + hx.Turns);
+      if (!MutationEvidence.Near(hx.BaseRadius, baseRadius, 1e-4)) problems.Add("baseRadius=" + hx.BaseRadius);
+      if (!MutationEvidence.Near(hx.Height, height, 1e-4)) problems.Add("height=" + hx.Height);
+      var ok = problems.Count == 0;
+      return MutationEvidence.Mark(dict, ok, ok ? null : string.Join("; ", problems),
+        new Dictionary<string, object?> { ["actualTurns"] = hx.Turns, ["actualBaseRadius"] = hx.BaseRadius, ["actualHeight"] = hx.Height });
     });
   }
 
@@ -177,13 +194,16 @@ public static partial class AcadCommands
           faces.Add(entry);
         }
       }
-      return (object?)new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["handle"] = handle,
         ["faceCount"] = faces.Count,
+        ["count"] = faces.Count,
         ["faces"] = faces,
         ["faceErrors"] = faceErrors,
       };
+      if (faces.Count == 0) result["emptyReason"] = "the 3D solid's Brep enumeration returned no face (suspected degenerate or non-3D-solid body)";
+      return (object?)result;
     });
   }
 
@@ -213,9 +233,12 @@ public static partial class AcadCommands
       foreach (var node in facesArr)
         if (node != null) faces.Add(node.GetValue<long>());
 
-    return CivilExecution.WriteAsync<object?>((doc, database, transaction) =>
+        double shellVolumeBefore = -1;
+
+    return CivilExecution.WriteVerifiedAsync<object?>((doc, database, transaction) =>
     {
       var solid = CivilObjectUtils.GetRequiredObject<Solid3d>(transaction, HandleToObjectId(database, handle), OpenMode.ForWrite);
+      shellVolumeBefore = solid.MassProperties.Volume;
 
       var resolved = new List<long>(faces);
       if (resolved.Count == 0 && (removeTop || removeBottom))
@@ -274,6 +297,11 @@ public static partial class AcadCommands
         ["faceIds"] = resolved.ToArray(),
         ["type"] = "Solid3d",
       };
+    }, (database, vtx, raw) =>
+    {
+      if (raw is not Dictionary<string, object?> dict) return raw;
+      if (shellVolumeBefore <= 0) return MutationEvidence.Mark(dict, false, "could not measure the solid before shelling");
+      return MutationEvidence.MarkSolidVolumeBetween(dict, database, vtx, handle, 1e-9, shellVolumeBefore * 0.999, "shell (must remove material)");
     });
   }
 }

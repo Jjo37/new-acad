@@ -93,7 +93,15 @@ internal static class EntityInfoCommands
       var bulkBudget = BulkResponse.ResolveBudget(parameters);
       var (keptCount, byteLimited) = BulkResponse.Trim(items, bulkBudget);
       if (byteLimited) truncated = true;
-      return new Dictionary<string, object?>
+      // 2026-12-12 P1: 空结果必须自带原因（否则 AI 会把“没选中”当成“图上没东西”）。
+      string? emptyReason = null;
+      if (items.Count == 0)
+      {
+        if (wanted.Count == 0) emptyReason = source == "selection" ? "no selection (nothing is selected)" : "no handle given and nothing is selected";
+        else if (failed.Count >= wanted.Count) emptyReason = "none of " + wanted.Count + " handles resolved";
+        else emptyReason = "no entity info produced";
+      }
+      var result = new Dictionary<string, object?>
       {
         ["source"] = source,
         ["requested"] = wanted.Count,
@@ -106,6 +114,8 @@ internal static class EntityInfoCommands
         ["items"] = items,
         ["failed"] = failed,
       };
+      if (emptyReason != null) result["emptyReason"] = emptyReason;
+      return result;
     });
   }
 

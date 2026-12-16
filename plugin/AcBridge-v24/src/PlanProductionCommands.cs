@@ -39,7 +39,9 @@ public static class PlanProductionCommands
         .Select(ss => ToSheetSetSummary(ss, transaction))
         .ToList();
 
-      return new Dictionary<string, object?> { ["sheetSets"] = sheetSets };
+      var result = new Dictionary<string, object?> { ["sheetSets"] = sheetSets, ["count"] = sheetSets.Count };
+      if (sheetSets.Count == 0) result["emptyReason"] = "no sheet set in this drawing";
+      return result;
     });
   }
 
@@ -76,7 +78,7 @@ public static class PlanProductionCommands
   {
     _ = PluginRuntime.GetRequiredString(parameters, "name");
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       "Civil 3D 2026 does not document a managed sheet-set creation API. No sheet set was created; use Sheet Set Manager or a reviewed Autodesk Sheet Set API integration.");
   }
 
@@ -167,7 +169,7 @@ public static class PlanProductionCommands
     _ = PluginRuntime.GetRequiredString(parameters, "sheetSetName");
     _ = PluginRuntime.GetRequiredString(parameters, "alignmentName");
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       "Civil 3D 2026 does not document a managed plan/profile sheet factory. No sheet, view frame, or placeholder layout was created.");
   }
 
@@ -311,7 +313,7 @@ public static class PlanProductionCommands
       PluginRuntime.GetAiOverwrite(parameters),
       ".pdf");
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       "PDF publishing requires a complete AutoCAD PlotEngine transaction and completion verification. The previous asynchronous PUBLISH fallback could report success before output existed, so no publish was started.");
   }
 
@@ -327,7 +329,7 @@ public static class PlanProductionCommands
       PluginRuntime.GetAiOverwrite(parameters),
       ".pdf", ".dwf", ".dwfx", ".dst");
     throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
+      "CIVIL3D.NOT_SUPPORTED",
       "Sheet-set PDF export is unavailable until a typed AutoCAD PlotEngine workflow with output verification is implemented. No export was started.");
   }
 
@@ -395,13 +397,16 @@ public static class PlanProductionCommands
 
   private static DBObject FindSheetSetByName(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, string name)
   {
+    var names = new List<string?>();
     foreach (var sheetSet in EnumerateSheetSets(civilDoc, transaction))
     {
-      if (string.Equals(GetName(sheetSet), name, StringComparison.OrdinalIgnoreCase))
+      var ssName = GetName(sheetSet);
+      names.Add(ssName);
+      if (string.Equals(ssName, name, StringComparison.OrdinalIgnoreCase))
         return sheetSet;
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Sheet set '{name}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Sheet set", name, names));
   }
 
   private static IEnumerable<ObjectId> GetSheetIds(object sheetSet, Transaction transaction)
@@ -433,14 +438,17 @@ public static class PlanProductionCommands
 
   private static DBObject FindSheetByName(DBObject sheetSet, Transaction transaction, string name)
   {
+    var names = new List<string?>();
     foreach (var id in GetSheetIds(sheetSet, transaction))
     {
       var sheet = transaction.GetObject(id, OpenMode.ForRead);
-      if (string.Equals(GetName(sheet), name, StringComparison.OrdinalIgnoreCase))
+      var shName = GetName(sheet);
+      names.Add(shName);
+      if (string.Equals(shName, name, StringComparison.OrdinalIgnoreCase))
         return sheet;
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Sheet '{name}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Sheet", name, names));
   }
 
   private static DBObject AddSheetToSet(
@@ -535,9 +543,11 @@ public static class PlanProductionCommands
   private static Layout FindLayoutByName(Autodesk.AutoCAD.DatabaseServices.Database database, Transaction transaction, string layoutName)
   {
     var layoutDict = (DBDictionary)transaction.GetObject(database.LayoutDictionaryId, OpenMode.ForRead);
+    var layoutNames = new List<string?>();
     foreach (DictionaryEntry entry in layoutDict)
     {
       var name = entry.Key as string;
+      layoutNames.Add(name);
       if (string.Equals(name, layoutName, StringComparison.OrdinalIgnoreCase))
       {
         if (entry.Value is ObjectId oid)
@@ -545,7 +555,7 @@ public static class PlanProductionCommands
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Layout '{layoutName}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Layout", layoutName, layoutNames));
   }
 
   private static Viewport FindViewport(

@@ -163,14 +163,30 @@ public static class AssemblyCreationCommands
         // ImageFile = 可选；CodeDataFile = 不需要（C3D 导入时实时编译 xaml）
       }, pktPath);
 
-      return Task.FromResult<object?>(new Dictionary<string, object?>
+      // 2026-12-15：自证 —— .pkt 必须真的落盘、非空、且是 ZIP 容器（PK 签名）
+      var pktExists = File.Exists(pktPath);
+      var pktSize = pktExists ? new FileInfo(pktPath).Length : 0;
+      var pktIsZip = false;
+      if (pktExists && pktSize >= 2)
+      {
+        try {
+          using var pktStream = File.OpenRead(pktPath);
+          var sig = new byte[2];
+          pktStream.Read(sig, 0, 2);
+          pktIsZip = sig[0] == 0x50 && sig[1] == 0x4B;
+        } catch { pktIsZip = false; }
+      }
+      var builtResult = new Dictionary<string, object?>
       {
         ["pktFilePath"] = pktPath,
         ["subassemblyName"] = subassemblyName,
-        ["size"] = File.Exists(pktPath) ? new FileInfo(pktPath).Length : 0,
+        ["size"] = pktSize,
         ["built"] = true,
         ["hint"] = "Import it with importSACSubassembly {subassemblyName, pktFilePath} and it can then be used like a stock subassembly",
-      });
+      };
+      return Task.FromResult<object?>(MutationEvidence.Mark(builtResult, pktExists && pktSize > 0 && pktIsZip,
+        pktExists ? (pktIsZip ? null : "pkt file is not a ZIP container (bad signature)") : "pkt file missing after CreatePktFile",
+        new Dictionary<string, object?> { ["actualPktExists"] = pktExists, ["actualPktSize"] = pktSize, ["actualPktIsZip"] = pktIsZip }));
     }
     catch (Exception ex)
     {
@@ -250,12 +266,15 @@ public static class AssemblyCreationCommands
         })
         .ToList();
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["assemblyCount"] = assemblies.Count,
+        ["count"] = assemblies.Count,
         ["includeSubassemblies"] = includeSubassemblies,
         ["assemblies"] = assemblies,
       };
+      if (assemblies.Count == 0) result["emptyReason"] = "no assembly in this drawing";
+      return result;
     });
   }
 
@@ -1393,13 +1412,15 @@ public static class AssemblyCreationCommands
     string name,
     OpenMode openMode)
   {
+    var names = new List<string?>();
     foreach (ObjectId id in civilDocument.AssemblyCollection)
     {
       var assembly = CivilObjectUtils.GetRequiredObject<Assembly>(transaction, id, openMode);
+      names.Add(assembly.Name);
       if (string.Equals(assembly.Name, name, StringComparison.OrdinalIgnoreCase))
         return assembly;
     }
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Assembly '{name}' was not found in the drawing.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", CivilObjectUtils.NotFoundHint("Assembly", name, names));
   }
 
   private static List<ObjectId> GetSubassemblyIds(Assembly assembly)
@@ -1855,7 +1876,9 @@ public static class AssemblyCreationCommands
         entry["shapeCount"] = shapes.Count;
         result.Add(entry);
       }
-      return new Dictionary<string, object?> { ["subassemblies"] = result };
+      var payload = new Dictionary<string, object?> { ["subassemblies"] = result, ["count"] = result.Count };
+      if (result.Count == 0) payload["emptyReason"] = "assembly '" + assemblyName + "' has no subassembly";
+      return payload;
     });
   }
 

@@ -28,7 +28,7 @@ public static class TraceQueryCommands
 
   public static Task<object?> TraceStatsAsync(JsonObject? parameters)
   {
-    var (total, failed, byMethod) = OperationTrace.Stats();
+    var (total, failed, byMethod, byVerdict) = OperationTrace.Stats();
     var byMethodOut = new Dictionary<string, object?>();
     foreach (var kv in byMethod) byMethodOut[kv.Key] = kv.Value;
 
@@ -37,6 +37,8 @@ public static class TraceQueryCommands
       ["file"] = OperationTrace.CurrentTraceFile(),
       ["total"] = total,
       ["failed"] = failed,
+      ["byVerdict"] = byVerdict,
+      ["note"] = "verdict: pass=回读核对过 / fail=outcome 失败或 verified=false / unknown=ok 但没有自证字段 / none=旧条目无 verdict 字段。total 不等于 pass+fail+unknown，不要用 ok 冒充成功",
       ["byMethod"] = byMethodOut,
     });
   }

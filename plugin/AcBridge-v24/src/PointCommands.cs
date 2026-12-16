@@ -45,9 +45,10 @@ public static class PointCommands
       var page = kept >= built.Count ? built : built.Take(kept).ToList();
       var byteLimited = kept < built.Count;
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["totalCount"] = allEntries.Count,
+        ["count"] = allEntries.Count,
         ["returnedCount"] = page.Count,
         ["points"] = page,
         ["units"] = CivilObjectUtils.LinearUnits(database),
@@ -61,6 +62,10 @@ public static class PointCommands
         ["byteLimited"] = byteLimited,
         ["responseByteBudget"] = byteBudget,
       };
+      if (allEntries.Count == 0) result["emptyReason"] = allowedNumbers != null
+        ? "no CogoPoint in point group '" + groupName + "' (group matched no number; check listPointGroups for the exact name)"
+        : "no CogoPoint in this drawing";
+      return result;
     });
   }
 
@@ -317,10 +322,13 @@ public static class PointCommands
         });
       }
 
-      return new Dictionary<string, object?>
+      var result = new Dictionary<string, object?>
       {
         ["groups"] = groups,
+        ["count"] = groups.Count,
       };
+      if (groups.Count == 0) result["emptyReason"] = "no point group in this drawing";
+      return result;
     });
   }
 

@@ -93,6 +93,7 @@ public static partial class HankPalette
         }
     }
     private static System.Timers.Timer statusTimer;
+    private static long kbLastCheckMs;   // 2026-12-11: 知识库过期复查节流（60s）
     // 2026-09-14: 状态栏拆「base(在线/模式/模型/CAD) + progress(进度)」两段；
     // 进度改成 relay 通过 /replies/stream 实时推送，10s 轮询降级为兜底
     private static string statusBase = "";
@@ -1580,8 +1581,8 @@ public static partial class HankPalette
             };
 
             var tipText = Loc.T(
-                    "把你已有的规范 / 资料文件夹加进来，AI 就能按需引用。\n→ 只读：不会修改、不会复制、不会移动你的文件。\n→ 缓存和索引放在 user-knowledge\\.cache\\，源文件夹保持原样。\n→ 保存后回面板说一句「整理知识库」。",
-                    "Add your existing spec / reference folders so the AI can cite them on demand.\n→ Read-only: nothing is modified, copied or moved.\n→ Cache and index live in user-knowledge\\.cache\\; source folders stay untouched.\n→ After saving, tell the palette “organize the knowledge base”.");
+                    "把你已有的规范 / 资料文件夹加进来，AI 就能按需引用。\n→ 源文件夹只读：不会修改、不会移动、不会复制原文件。\n→ 为了能检索，抽取出的文本会缓存到 user-knowledge\\.cache\\（可随时点“清空缓存”）。\n→ 保存后会自动建立/更新索引（增量，源目录始终只读）。",
+                    "Add your existing spec / reference folders so the AI can cite them on demand.\n→ Source folders are read-only: nothing is modified, moved or copied.\n→ To make them searchable, extracted text is cached in user-knowledge\\.cache\\ (use “Clear cache” anytime).\n→ Saving rebuilds the index automatically (incremental; sources stay read-only).");
             // 2026-10-19: 说明改成**只读文本框**——可滚动、可选中复制，中英文任意长度都不会被裁
             var tip = new TextBox
             {
@@ -1631,6 +1632,7 @@ public static partial class HankPalette
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(8, 8, 8, 8) };
             var bAdd = new Button { Text = Loc.T("添加文件夹…", "Add folder…"), Width = 130, Height = 30 };
             var bDel = new Button { Text = Loc.T("移除选中", "Remove selected"), Width = 120, Height = 30 };
+            var bClear = new Button { Text = Loc.T("清空缓存", "Clear cache"), Width = 110, Height = 30 };
             var bSave = new Button { Text = Loc.T("保存并使用", "Save & use"), Width = 130, Height = 30 };
             var bCancel = new Button { Text = Loc.T("取消", "Cancel"), Width = 90, Height = 30 };
 
@@ -1655,19 +1657,49 @@ public static partial class HankPalette
                 Refill();
             };
 
+            // 2026-12-10: 抽取的文本会缓存到 user-knowledge\.cache\；这里给用户一个清空入口，
+            // 免得“只读、不复制”的说明被缓存打脸（源文件不动，缓存可重建）。
+            bClear.Click += (_, _) =>
+            {
+                var kbDir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(cfgPath) ?? PanelRootDir(), "user-knowledge");
+                var ask = Loc.T(
+                    "清空知识库缓存（user-knowledge\\.cache\\ 里抽取的文本，不含源文件）？",
+                    "Clear the knowledge cache (extracted text in user-knowledge\\.cache\\; source files are not touched)?");
+                if (System.Windows.Forms.MessageBox.Show(dlg, ask, Loc.T("确认", "Confirm"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                var del = 0;
+                try
+                {
+                    var cacheDir = System.IO.Path.Combine(kbDir, ".cache");
+                    if (System.IO.Directory.Exists(cacheDir))
+                    {
+                        del = System.IO.Directory.GetFiles(cacheDir, "*", System.IO.SearchOption.AllDirectories).Length;
+                        // 2026-12-10: 整目录删（只删文件会留下空的 <sourceId> 子目录，看着像没清干净）
+                        try { System.IO.Directory.Delete(cacheDir, true); } catch { }
+                    }
+                    var idx = System.IO.Path.Combine(kbDir, "_index.md");
+                    if (System.IO.File.Exists(idx)) { try { System.IO.File.Delete(idx); } catch { } }
+                    SetStatus(Loc.T("● 已清空知识库缓存（" + del + " 个文件），正在重建索引…", "● Cache cleared (" + del + " files); rebuilding the index…"), Color.FromArgb(249, 226, 175));
+                    StartKbAutoIndex();
+                }
+                catch (System.Exception ex) { SetStatus("● " + ex.Message, Color.FromArgb(243, 139, 168)); }
+            };
+
             bSave.Click += (_, _) =>
             {
                 if (SaveKnowledgeSources(cfgPath, items))
                 {
-                    SetStatus(Loc.T("● 已保存 " + items.Count + " 个知识源；回我一句「整理知识库」即可生效", "● Saved " + items.Count + " source(s); say “organize the knowledge base” to apply"), Color.FromArgb(166, 227, 161));
+                    SetStatus(Loc.T("● 已保存 " + items.Count + " 个知识源，正在建立索引…", "● Saved " + items.Count + " source(s); building the index…"), Color.FromArgb(249, 226, 175));
                     dlg.DialogResult = DialogResult.OK;
                     dlg.Close();
+                    // 2026-12-11: 保存后自动重建索引（直接走 relay，不经 LLM，不烧 token）
+                    StartKbAutoIndex();
                 }
             };
             bCancel.Click += (_, _) => { dlg.DialogResult = DialogResult.Cancel; dlg.Close(); };
 
             bar.Controls.Add(bAdd);
             bar.Controls.Add(bDel);
+            bar.Controls.Add(bClear);
             bar.Controls.Add(bSave);
             bar.Controls.Add(bCancel);
 
@@ -1817,6 +1849,67 @@ public static partial class HankPalette
         }
     }
 
+    // 2026-12-11: 知识库自动索引 —— 保存知识源 / 清空缓存后直接走 relay（不经 LLM），
+    // 面板启动若发现索引过期也走这里。全程在后台线程，失败只影响状态栏提示。
+    private static void StartKbAutoIndex()
+    {
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                kbLastCheckMs = DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond;
+                using var http = NewLocalHttpClient(TimeSpan.FromMinutes(10));
+                using var resp = http.PostAsync(relayUrl + "/kb/reindex", new StringContent("{}", Encoding.UTF8, "application/json")).Result;
+                var body = resp.Content.ReadAsStringAsync().Result;
+                using var doc = System.Text.Json.JsonDocument.Parse(body);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("busy", out var busy) && busy.ValueKind == System.Text.Json.JsonValueKind.True)
+                {
+                    SetStatus(Loc.T("● 知识库正在索引中…", "● Knowledge index is already running…"), Color.FromArgb(249, 226, 175));
+                    return;
+                }
+                if (root.TryGetProperty("ok", out var okv) && okv.ValueKind == System.Text.Json.JsonValueKind.True && root.TryGetProperty("report", out var rep))
+                {
+                    var files = rep.TryGetProperty("files", out var f) ? f.GetInt32() : 0;
+                    var extracted = rep.TryGetProperty("extracted", out var newCount) ? newCount.GetInt32() : 0;
+                    var errs = (rep.TryGetProperty("errors", out var er) && er.ValueKind == System.Text.Json.JsonValueKind.Array) ? er.GetArrayLength() : 0;
+                    SetStatus(Loc.T("● 知识库索引完成：" + files + " 篇（新抽取 " + extracted + (errs > 0 ? "，失败 " + errs : "") + "）",
+                                    "● Knowledge base indexed: " + files + " file(s), " + extracted + " new" + (errs > 0 ? ", " + errs + " failed" : "")),
+                              errs > 0 ? Color.FromArgb(249, 226, 175) : Color.FromArgb(166, 227, 161));
+                }
+                else
+                {
+                    var err = root.TryGetProperty("error", out var e2) ? e2.GetString() : "";
+                    SetStatus(Loc.T("● 知识库索引失败: ", "● Knowledge index failed: ") + (err ?? ""), Color.FromArgb(243, 139, 168));
+                }
+            }
+            catch (System.Exception ex)
+            {
+                SetStatus(Loc.T("● 知识库索引失败: ", "● Knowledge index failed: ") + ex.Message, Color.FromArgb(243, 139, 168));
+            }
+        });
+    }
+
+    private static void CheckKbStaleness()
+    {
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                using var http = NewLocalHttpClient(TimeSpan.FromSeconds(60));
+                var body = http.GetStringAsync(relayUrl + "/kb/status").Result;
+                using var doc = System.Text.Json.JsonDocument.Parse(body);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("stale", out var st) && st.ValueKind == System.Text.Json.JsonValueKind.True)
+                {
+                    var ch = root.TryGetProperty("changedSources", out var c) ? c.GetInt32() : 0;
+                    SetStatus(Loc.T("● 知识库索引已过期（" + ch + " 个源有变化），正在重建…", "● Knowledge index is stale (" + ch + " source(s) changed); rebuilding…"), Color.FromArgb(249, 226, 175));
+                    StartKbAutoIndex();
+                }
+            }
+            catch { /* relay 未起 / 解析失败 → 等下次 */ }
+        });
+    }
     private static void CheckRelay()
     {
         try
@@ -1840,6 +1933,8 @@ public static partial class HankPalette
                 statusBase = label;
                 progressText = progress ?? "";   // 轮询只作兜底；正常由 SSE progress 事件实时刷新
                 RenderStatus();
+                var nowMs = DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond;   // 2026-12-11: 每 60s 复查知识库是否过期（会话内也能发现源目录改动）
+                if (nowMs - kbLastCheckMs > 60000) { kbLastCheckMs = nowMs; CheckKbStaleness(); }
             }
             else SetStatus(Loc.T("● 异常", "● Error"), Color.FromArgb(249, 226, 175));
         }

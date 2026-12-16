@@ -1,0 +1,4019 @@
+{
+  "mcp_manifest_version": "1.0",
+  "app_model": "A",
+  "mcp_spec_version": "2025-11-25",
+  "server": {
+    "name": "civil3d-mcp",
+    "transport": "stdio",
+    "startup": "node.exe server/mcp/build/index.js",
+    "description": "Civil 3D / AutoCAD bridge: domain tools that dispatch to the local CAD plugin over TCP 8080."
+  },
+  "tools": [
+    {
+      "name": "civil3d_alignment",
+      "description": "路线聚合工具：查询/读取/桩号换算/创建/删除/编辑路线",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "get",
+              "station_to_point",
+              "point_to_station",
+              "create",
+              "delete",
+              "report",
+              "add_tangent",
+              "add_spiral",
+              "delete_entity",
+              "set_station_equation",
+              "get_station_offset",
+              "offset_create",
+              "widen_transition",
+              "set_style"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "station": {
+            "type": "number"
+          },
+          "offset": {
+            "type": "number"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ]
+            }
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "centerline",
+              "offset"
+            ]
+          },
+          "site": {
+            "type": "string"
+          },
+          "style": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "labelSet": {
+            "type": "string"
+          },
+          "alignmentName": {
+            "type": "string"
+          },
+          "interval": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "maximumSamples": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 200
+          },
+          "startX": {
+            "type": "number"
+          },
+          "startY": {
+            "type": "number"
+          },
+          "endX": {
+            "type": "number"
+          },
+          "endY": {
+            "type": "number"
+          },
+          "passThroughX": {
+            "type": "number"
+          },
+          "passThroughY": {
+            "type": "number"
+          },
+          "radius": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "spiralType": {
+            "type": "string",
+            "enum": [
+              "clothoid",
+              "cubic",
+              "biquadratic"
+            ]
+          },
+          "startRadius": {
+            "type": "number"
+          },
+          "endRadius": {
+            "type": "number"
+          },
+          "length": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "entityIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "rawStation": {
+            "type": "number"
+          },
+          "nominalStation": {
+            "type": "number"
+          },
+          "offsetName": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right"
+            ]
+          },
+          "startStation": {
+            "type": "number"
+          },
+          "endStation": {
+            "type": "number"
+          },
+          "startOffset": {
+            "type": "number"
+          },
+          "endOffset": {
+            "type": "number"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_surface",
+      "description": "曲面聚合工具：查询/读取/统计/分析/编辑/体积",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "get",
+              "get_elevation",
+              "get_elevation_along",
+              "get_statistics",
+              "create",
+              "delete",
+              "add_points",
+              "add_breakline",
+              "add_boundary",
+              "extract_contours",
+              "compute_volume",
+              "volume_calculate",
+              "volume_report",
+              "volume_by_region",
+              "analyze_slope",
+              "analyze_elevation",
+              "analyze_directions",
+              "watershed_add",
+              "contour_interval_set",
+              "statistics_get",
+              "sample_elevations",
+              "create_from_dem",
+              "comparison_workflow",
+              "drainage_workflow"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ]
+                }
+              ]
+            }
+          },
+          "analysisType": {
+            "type": "string",
+            "enum": [
+              "elevations",
+              "slopes",
+              "contours",
+              "watersheds"
+            ]
+          },
+          "style": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "breaklineType": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "wall",
+              "proximity"
+            ]
+          },
+          "boundaryType": {
+            "type": "string",
+            "enum": [
+              "show",
+              "hide",
+              "outer",
+              "data_clip"
+            ]
+          },
+          "minorInterval": {
+            "type": "number"
+          },
+          "majorInterval": {
+            "type": "number"
+          },
+          "baseSurface": {
+            "type": "string"
+          },
+          "comparisonSurface": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "tin_volume",
+              "average_end_area",
+              "prismoidal",
+              "grid",
+              "points",
+              "transect"
+            ]
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "detailed"
+            ]
+          },
+          "boundary": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ]
+            }
+          },
+          "ranges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "min": {
+                  "type": "number"
+                },
+                "max": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "min",
+                "max"
+              ]
+            }
+          },
+          "numRanges": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "depthThreshold": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "mergeAdjacentWatersheds": {
+            "type": "boolean"
+          },
+          "gridSpacing": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "startPoint": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          },
+          "endPoint": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          },
+          "numSamples": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 9007199254740991
+          },
+          "filePath": {
+            "type": "string"
+          },
+          "coordinateSystem": {
+            "type": "string"
+          },
+          "stepDistance": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "maxSteps": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "drainageArea": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "runoffCoefficient": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "rainfallIntensity": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "areaUnits": {
+            "type": "string",
+            "enum": [
+              "acres",
+              "hectares"
+            ]
+          },
+          "intensityUnits": {
+            "type": "string",
+            "enum": [
+              "in_per_hr",
+              "mm_per_hr"
+            ]
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_profile",
+      "description": "纵断面聚合工具：查询/读取/编辑 PVI/竖曲线/高程",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "get",
+              "get_elevation",
+              "sample_elevations",
+              "create_from_surface",
+              "create_layout",
+              "delete",
+              "report",
+              "add_pvi",
+              "delete_pvi",
+              "add_curve",
+              "set_grade",
+              "check_k_values",
+              "view_create",
+              "view_band_set",
+              "set_style",
+              "set_view_style"
+            ]
+          },
+          "alignmentName": {
+            "type": "string"
+          },
+          "profileName": {
+            "type": "string"
+          },
+          "profileViewName": {
+            "type": "string"
+          },
+          "station": {
+            "type": "number"
+          },
+          "elevation": {
+            "type": "number"
+          },
+          "startStation": {
+            "type": "number"
+          },
+          "endStation": {
+            "type": "number"
+          },
+          "interval": {
+            "type": "number"
+          },
+          "maximumSamples": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 400
+          },
+          "surfaceName": {
+            "type": "string"
+          },
+          "style": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "labelSet": {
+            "type": "string"
+          },
+          "pviStation": {
+            "type": "number"
+          },
+          "length": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "curveType": {
+            "type": "string",
+            "enum": [
+              "symmetric_parabola",
+              "asymmetric_parabola"
+            ]
+          },
+          "entityIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "grade": {
+            "type": "number"
+          },
+          "designSpeed": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "insertX": {
+            "type": "number"
+          },
+          "insertY": {
+            "type": "number"
+          },
+          "bandSet": {
+            "type": "string"
+          },
+          "bandSetName": {
+            "type": "string"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_corridor",
+      "description": "廊道聚合工具：查询/读取/重建/目标映射/加删区域/体积",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "get",
+              "rebuild",
+              "get_surfaces",
+              "get_feature_lines",
+              "compute_volumes",
+              "summary",
+              "target_mapping_get",
+              "target_mapping_set",
+              "region_add",
+              "region_delete",
+              "create"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "corridorSurface": {
+            "type": "string"
+          },
+          "referenceSurface": {
+            "type": "string"
+          },
+          "regionIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "baselineIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "parameterName": {
+                  "type": "string"
+                },
+                "targetType": {
+                  "type": "string",
+                  "enum": [
+                    "surface",
+                    "alignment",
+                    "profile",
+                    "polyline"
+                  ]
+                },
+                "targetName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "parameterName",
+                "targetType",
+                "targetName"
+              ]
+            }
+          },
+          "assemblyName": {
+            "type": "string"
+          },
+          "startStation": {
+            "type": "number"
+          },
+          "endStation": {
+            "type": "number"
+          },
+          "frequency": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "frequencyAtCurves": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "frequencyAtKneePoints": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_section",
+      "description": "横断面聚合工具：查询/采样线/断面图",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list_sample_lines",
+              "get_section_data",
+              "create_sample_lines",
+              "view_create",
+              "view_list",
+              "view_update_style",
+              "view_group_create",
+              "view_export"
+            ]
+          },
+          "alignmentName": {
+            "type": "string"
+          },
+          "sampleLineGroupName": {
+            "type": "string"
+          },
+          "station": {
+            "type": "number"
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "stations": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "interval": {
+            "type": "number"
+          },
+          "leftWidth": {
+            "type": "number"
+          },
+          "rightWidth": {
+            "type": "number"
+          },
+          "surfaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "insertionPoint": {
+            "type": "array",
+            "items": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "additionalItems": false,
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "style": {
+            "type": "string"
+          },
+          "bandSetStyle": {
+            "type": "string"
+          },
+          "leftOffset": {
+            "type": "number",
+            "minimum": 0
+          },
+          "rightOffset": {
+            "type": "number",
+            "minimum": 0
+          },
+          "stationStart": {
+            "type": "number"
+          },
+          "stationEnd": {
+            "type": "number"
+          },
+          "applyToAll": {
+            "type": "boolean"
+          },
+          "plotStyle": {
+            "type": "string"
+          },
+          "outputPath": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "includeElevations": {
+            "type": "boolean"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_pipe",
+      "description": "管网聚合工具：查询/读取/水力分析/碰撞检查",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "units": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "metric",
+              "imperial"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "get",
+              "get_pipe",
+              "get_structure",
+              "check_interference",
+              "create",
+              "add_pipe",
+              "add_structure",
+              "catalog_list",
+              "calculate_hgl",
+              "hydraulic_analysis",
+              "get_structure_properties",
+              "size_network",
+              "automate_profile_view",
+              "list_pressure_networks",
+              "get_pressure_network",
+              "create_pressure_network",
+              "delete_pressure_network",
+              "assign_pressure_parts_list",
+              "set_pressure_cover",
+              "validate_pressure_network",
+              "export_pressure_network",
+              "connect_pressure_networks",
+              "add_pressure_pipe",
+              "get_pressure_pipe_properties",
+              "resize_pressure_pipe",
+              "add_pressure_fitting",
+              "get_pressure_fitting_properties",
+              "add_pressure_appurtenance"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "networkName": {
+            "type": "string"
+          },
+          "pipeName": {
+            "type": "string"
+          },
+          "structureName": {
+            "type": "string"
+          },
+          "fittingName": {
+            "type": "string"
+          },
+          "targetType": {
+            "type": "string",
+            "enum": [
+              "surface",
+              "pipe_network"
+            ]
+          },
+          "targetName": {
+            "type": "string"
+          },
+          "partsList": {
+            "type": "string"
+          },
+          "referenceSurface": {
+            "type": "string"
+          },
+          "referenceAlignment": {
+            "type": "string"
+          },
+          "style": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "startPoint": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "endPoint": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "startStructure": {
+            "type": "string"
+          },
+          "endStructure": {
+            "type": "string"
+          },
+          "partName": {
+            "type": "string"
+          },
+          "diameter": {
+            "type": "number"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "rimElevation": {
+            "type": "number"
+          },
+          "sumpDepth": {
+            "type": "number"
+          },
+          "tailwaterElevation": {
+            "type": "number"
+          },
+          "designFlow": {
+            "type": "number"
+          },
+          "manningsN": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minCoverDepth": {
+            "type": "number",
+            "minimum": 0
+          },
+          "minVelocity": {
+            "type": "number",
+            "minimum": 0
+          },
+          "maxVelocity": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minSlope": {
+            "type": "number",
+            "minimum": 0
+          },
+          "defaultDesignFlow": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "perPipeDesignFlows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pipeName": {
+                  "type": "string"
+                },
+                "designFlow": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "required": [
+                "pipeName",
+                "designFlow"
+              ]
+            }
+          },
+          "targetVelocityMin": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "targetVelocityMax": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "applyChanges": {
+            "type": "boolean"
+          },
+          "profileViewName": {
+            "type": "string"
+          },
+          "insertX": {
+            "type": "number"
+          },
+          "insertY": {
+            "type": "number"
+          },
+          "alignmentName": {
+            "type": "string"
+          },
+          "surfaceName": {
+            "type": "string"
+          },
+          "existingProfileName": {
+            "type": "string"
+          },
+          "surfaceProfileName": {
+            "type": "string"
+          },
+          "createSurfaceProfileIfMissing": {
+            "type": "boolean"
+          },
+          "bandSet": {
+            "type": "string"
+          },
+          "maxCoverDepth": {
+            "type": "number"
+          },
+          "includeCoordinates": {
+            "type": "boolean"
+          },
+          "targetNetwork": {
+            "type": "string"
+          },
+          "sourceNetwork": {
+            "type": "string"
+          },
+          "newPartName": {
+            "type": "string"
+          },
+          "newDiameter": {
+            "type": "number"
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "default": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          },
+          "rotation": {
+            "type": "number"
+          },
+          "onPipeName": {
+            "type": "string"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_assembly",
+      "description": "装配聚合工具：查询/读取/创建装配与子装配",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "get",
+              "create",
+              "create_subassembly",
+              "edit"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "insertionPoint": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "assemblyType": {
+            "type": "string",
+            "enum": [
+              "UndividedCrownedRoad",
+              "UndividedPlanarRoad",
+              "DividedCrownedRoad",
+              "DividedPlanarRoad",
+              "Other",
+              "Railway"
+            ]
+          },
+          "assemblyName": {
+            "type": "string"
+          },
+          "subassemblyType": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "Left",
+              "Right",
+              "Both"
+            ]
+          },
+          "parameters": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string",
+                "boolean"
+              ]
+            }
+          },
+          "subassemblyName": {
+            "type": "string"
+          },
+          "delete": {
+            "type": "boolean"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_point",
+      "description": "Cogo 点聚合工具：查询/创建/编辑/导入导出",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "get",
+              "create",
+              "list_groups",
+              "import",
+              "delete",
+              "group_create",
+              "group_update",
+              "group_delete",
+              "export",
+              "transform"
+            ]
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "offset": {
+            "type": "number"
+          },
+          "pointNumber": {
+            "type": "number"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "z": {
+                  "type": "number"
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "z"
+              ]
+            }
+          },
+          "startNumber": {
+            "type": "number"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "pnezd",
+              "penz",
+              "xyzd",
+              "xyz",
+              "csv"
+            ]
+          },
+          "data": {
+            "type": "string"
+          },
+          "targetSurface": {
+            "type": "string"
+          },
+          "pointNumbers": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "includeNumbers": {
+            "type": "string"
+          },
+          "excludeNumbers": {
+            "type": "string"
+          },
+          "includeDescriptions": {
+            "type": "string"
+          },
+          "delimiter": {
+            "type": "string"
+          },
+          "translateX": {
+            "type": "number"
+          },
+          "translateY": {
+            "type": "number"
+          },
+          "translateZ": {
+            "type": "number"
+          },
+          "rotateRadians": {
+            "type": "number"
+          },
+          "scaleFactor": {
+            "type": "number"
+          },
+          "easting": {
+            "type": "number"
+          },
+          "northing": {
+            "type": "number"
+          },
+          "elevation": {
+            "type": "number"
+          },
+          "rawDescription": {
+            "type": "string"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_grading",
+      "description": "放坡聚合工具：查询/读取/创建/删除放坡",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "group_list",
+              "group_get",
+              "group_create",
+              "group_delete",
+              "group_volume",
+              "group_surface_create",
+              "list",
+              "get",
+              "create",
+              "delete",
+              "criteria_list",
+              "feature_line_list",
+              "feature_line_get",
+              "feature_line_export_as_polyline",
+              "feature_line_create"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "useProjection": {
+            "type": "boolean"
+          },
+          "surfaceName": {
+            "type": "string"
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "featureLineName": {
+            "type": "string"
+          },
+          "criteriaName": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "both"
+            ]
+          },
+          "targetLayer": {
+            "type": "string"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "z": {
+                  "default": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ]
+            }
+          },
+          "layer": {
+            "type": "string"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_parcel",
+      "description": "地块聚合工具：查询/读取/创建/编辑/报告",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list_sites",
+              "list",
+              "get",
+              "create",
+              "edit",
+              "lot_line_adjust",
+              "report"
+            ]
+          },
+          "siteName": {
+            "type": "string"
+          },
+          "parcelName": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sourceHandle": {
+            "type": "string"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "additionalItems": false,
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "style": {
+            "type": "string"
+          },
+          "areaLabelStyle": {
+            "type": "string"
+          },
+          "newName": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "targetAreaSqFt": {
+            "type": "number"
+          },
+          "lotLineHandle": {
+            "type": "string"
+          },
+          "tolerance": {
+            "type": "number"
+          },
+          "parcelNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "outputPath": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "includeCoordinates": {
+            "type": "boolean"
+          },
+          "units": {
+            "type": "string",
+            "enum": [
+              "sqft",
+              "acres",
+              "sqm",
+              "ha"
+            ]
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_survey",
+      "description": "测量聚合工具：测量库/图形/观测记录",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "database_list",
+              "figure_list",
+              "figure_get",
+              "observation_list"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "databaseName": {
+            "type": "string"
+          },
+          "networkName": {
+            "type": "string"
+          },
+          "observationType": {
+            "type": "string",
+            "enum": [
+              "all",
+              "angles",
+              "distances",
+              "directions",
+              "gps"
+            ]
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_plan_production",
+      "description": "图纸生产聚合工具：图纸集/图纸/发布 PDF",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "sheet_set_list",
+              "sheet_set_get_info",
+              "sheet_set_create",
+              "sheet_add",
+              "sheet_get_properties",
+              "sheet_set_title_block",
+              "plan_profile_sheet_update_alignment",
+              "sheet_view_create",
+              "sheet_view_set_scale",
+              "sheet_publish_pdf",
+              "sheet_set_export"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "sheetSetName": {
+            "type": "string"
+          },
+          "sheetName": {
+            "type": "string"
+          },
+          "sheetNumber": {
+            "type": "string"
+          },
+          "layoutName": {
+            "type": "string"
+          },
+          "titleBlockPath": {
+            "type": "string"
+          },
+          "alignmentName": {
+            "type": "string"
+          },
+          "profileName": {
+            "type": "string"
+          },
+          "sheetTemplatePath": {
+            "type": "string"
+          },
+          "startStation": {
+            "type": "number"
+          },
+          "endStation": {
+            "type": "number"
+          },
+          "viewScale": {
+            "type": "number"
+          },
+          "viewName": {
+            "type": "string"
+          },
+          "centerX": {
+            "type": "number"
+          },
+          "centerY": {
+            "type": "number"
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "scale": {
+            "type": "number"
+          },
+          "viewportHandle": {
+            "type": "string"
+          },
+          "layoutNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "outputPath": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "plotStyleTable": {
+            "type": "string"
+          },
+          "paperSize": {
+            "type": "string"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_project",
+      "description": "项目聚合工具：数据快捷方式/项目上下文",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "data_shortcut_list",
+              "data_shortcut_create",
+              "data_shortcut_promote",
+              "data_shortcut_reference",
+              "data_shortcut_sync",
+              "data_shortcut_create_reference"
+            ]
+          },
+          "sourceFilePath": {
+            "type": "string"
+          },
+          "objectName": {
+            "type": "string"
+          },
+          "objectType": {
+            "type": "string",
+            "enum": [
+              "surface",
+              "alignment",
+              "profile",
+              "pipe_network",
+              "pressure_network",
+              "corridor",
+              "section_view_group"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "projectFolder": {
+            "type": "string"
+          },
+          "shortcutName": {
+            "type": "string"
+          },
+          "shortcutType": {
+            "type": "string",
+            "enum": [
+              "surface",
+              "alignment",
+              "profile",
+              "pipe_network",
+              "pressure_network",
+              "corridor",
+              "section_view_group"
+            ]
+          },
+          "newName": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "shortcutNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_standards",
+      "description": "标准聚合工具：标签/样式/标准查询与修复",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "label_list",
+              "label_add",
+              "label_list_styles",
+              "style_list",
+              "style_get",
+              "lookup",
+              "check_labels",
+              "check_drawing_standards",
+              "fix_drawing_standards"
+            ]
+          },
+          "objectType": {
+            "type": "string"
+          },
+          "objectName": {
+            "type": "string"
+          },
+          "labelType": {
+            "type": "string"
+          },
+          "labelStyle": {
+            "type": "string"
+          },
+          "station": {
+            "type": "number"
+          },
+          "point": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          },
+          "styleName": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "maxResults": {
+            "type": "number"
+          },
+          "checkMissing": {
+            "type": "boolean"
+          },
+          "checkStyleViolations": {
+            "type": "boolean"
+          },
+          "layerPrefix": {
+            "type": "string"
+          },
+          "checkLineweights": {
+            "type": "boolean"
+          },
+          "checkColors": {
+            "type": "boolean"
+          },
+          "fixSpaces": {
+            "type": "boolean"
+          },
+          "maxNameLength": {
+            "type": "number"
+          },
+          "colorIndex": {
+            "type": "number"
+          },
+          "lineweight": {
+            "type": "number"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_qc",
+      "description": "质检聚合工具：路线/廊道/管网/曲面/图纸标准检查",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "check_alignment",
+              "check_profile",
+              "check_corridor",
+              "check_pipe_network",
+              "check_surface",
+              "generate_report"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "designSpeed": {
+            "type": "number"
+          },
+          "checkTangents": {
+            "type": "boolean"
+          },
+          "checkCurves": {
+            "type": "boolean"
+          },
+          "checkSpirals": {
+            "type": "boolean"
+          },
+          "alignmentName": {
+            "type": "string"
+          },
+          "profileName": {
+            "type": "string"
+          },
+          "maxGrade": {
+            "type": "number"
+          },
+          "minKValue": {
+            "type": "number"
+          },
+          "minCover": {
+            "type": "number"
+          },
+          "maxSlope": {
+            "type": "number"
+          },
+          "minSlope": {
+            "type": "number"
+          },
+          "minVelocity": {
+            "type": "number"
+          },
+          "maxVelocity": {
+            "type": "number"
+          },
+          "spikeThreshold": {
+            "type": "number"
+          },
+          "flatTriangleThreshold": {
+            "type": "number"
+          },
+          "outputPath": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "includeAlignments": {
+            "type": "boolean"
+          },
+          "includeProfiles": {
+            "type": "boolean"
+          },
+          "includeCorridors": {
+            "type": "boolean"
+          },
+          "includePipeNetworks": {
+            "type": "boolean"
+          },
+          "includeSurfaces": {
+            "type": "boolean"
+          },
+          "includeLabels": {
+            "type": "boolean"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_hydrology",
+      "description": "水文聚合工具：汇水区/径流/调蓄分析",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list_capabilities",
+              "trace_flow_path",
+              "find_low_point",
+              "estimate_runoff",
+              "delineate_watershed",
+              "calculate_catchment_area",
+              "list_catchment_groups",
+              "get_catchment_group",
+              "list_catchments",
+              "get_catchment_properties",
+              "set_catchment_properties",
+              "copy_catchment_to_group",
+              "get_catchment_flow_path",
+              "get_catchment_boundary",
+              "list_tc_methods",
+              "calculate_tc",
+              "generate_hydrograph",
+              "list_ssa_capabilities",
+              "export_stm",
+              "import_stm",
+              "open_storm_sanitary_analysis",
+              "watershed_runoff_workflow",
+              "runoff_detention_workflow",
+              "runoff_pipe_workflow"
+            ]
+          },
+          "surfaceName": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "outletX": {
+            "type": "number"
+          },
+          "outletY": {
+            "type": "number"
+          },
+          "stepDistance": {
+            "type": "number"
+          },
+          "maxSteps": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "sampleSpacing": {
+            "type": "number"
+          },
+          "gridSpacing": {
+            "type": "number"
+          },
+          "searchRadius": {
+            "type": "number"
+          },
+          "maxDistance": {
+            "type": "number"
+          },
+          "drainageArea": {
+            "type": "number"
+          },
+          "runoffCoefficient": {
+            "type": "number"
+          },
+          "rainfallIntensity": {
+            "type": "number"
+          },
+          "areaUnits": {
+            "type": "string",
+            "enum": [
+              "acres",
+              "hectares"
+            ]
+          },
+          "intensityUnits": {
+            "type": "string",
+            "enum": [
+              "in_per_hr",
+              "mm_per_hr"
+            ]
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "catchmentName": {
+            "type": "string"
+          },
+          "targetGroupName": {
+            "type": "string"
+          },
+          "manningsCoefficient": {
+            "type": "number"
+          },
+          "curveNumber": {
+            "type": "number"
+          },
+          "description": {
+            "type": "string"
+          },
+          "newName": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "flowLength_ft": {
+            "type": "number"
+          },
+          "elevationDifference_ft": {
+            "type": "number"
+          },
+          "manningsN": {
+            "type": "number"
+          },
+          "rainfall2yr24hr_in": {
+            "type": "number"
+          },
+          "slope_ftPerFt": {
+            "type": "number"
+          },
+          "slope_percent": {
+            "type": "number"
+          },
+          "surfaceType": {
+            "type": "string",
+            "enum": [
+              "paved",
+              "unpaved"
+            ]
+          },
+          "hydraulicRadius_ft": {
+            "type": "number"
+          },
+          "drainageArea_mi2": {
+            "type": "number"
+          },
+          "runoffDepth_in": {
+            "type": "number"
+          },
+          "timeOfConcentration_hr": {
+            "type": "number"
+          },
+          "stormDuration_hr": {
+            "type": "number"
+          },
+          "filePath": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "findLowPointSampleSpacing": {
+            "type": "number"
+          },
+          "catchmentSampleSpacing": {
+            "type": "number"
+          },
+          "runoffAreaUnits": {
+            "type": "string",
+            "enum": [
+              "acres",
+              "hectares"
+            ]
+          },
+          "allowableOutflow": {
+            "type": "number"
+          },
+          "stormDuration": {
+            "type": "number"
+          },
+          "detentionMethod": {
+            "type": "string",
+            "enum": [
+              "modified_rational",
+              "triangular_hydrograph"
+            ]
+          },
+          "sideSlope": {
+            "type": "number"
+          },
+          "bottomWidth": {
+            "type": "number"
+          },
+          "freeboardDepth": {
+            "type": "number"
+          },
+          "basinSurfaceName": {
+            "type": "string"
+          },
+          "bottomElevation": {
+            "type": "number"
+          },
+          "topElevation": {
+            "type": "number"
+          },
+          "elevationIncrement": {
+            "type": "number"
+          },
+          "outletType": {
+            "type": "string",
+            "enum": [
+              "orifice",
+              "weir",
+              "riser"
+            ]
+          },
+          "outletDiameter": {
+            "type": "number"
+          },
+          "weirLength": {
+            "type": "number"
+          },
+          "dischargeCoefficient": {
+            "type": "number"
+          },
+          "networkName": {
+            "type": "string"
+          },
+          "designFlowMultiplier": {
+            "type": "number"
+          },
+          "tailwaterElevation": {
+            "type": "number"
+          },
+          "minCoverDepth": {
+            "type": "number"
+          },
+          "minVelocity": {
+            "type": "number"
+          },
+          "maxVelocity": {
+            "type": "number"
+          },
+          "minSlope": {
+            "type": "number"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_quantity_takeoff",
+      "description": "工程量聚合工具：体积/长度/面积/材料清单",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "surface_volume",
+              "pipe_network_lengths",
+              "pressure_network_lengths",
+              "parcel_areas",
+              "alignment_lengths",
+              "point_count_by_group",
+              "export_to_csv",
+              "earthwork_summary"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "startStation": {
+            "type": "number"
+          },
+          "endStation": {
+            "type": "number"
+          },
+          "baseSurface": {
+            "type": "string"
+          },
+          "comparisonSurface": {
+            "type": "string"
+          },
+          "corridorName": {
+            "type": "string"
+          },
+          "region": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ]
+            }
+          },
+          "groupBySize": {
+            "type": "boolean"
+          },
+          "groupByMaterial": {
+            "type": "boolean"
+          },
+          "siteName": {
+            "type": "string"
+          },
+          "parcelNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "groupNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "outputPath": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "includeCorridorVolumes": {
+            "type": "boolean"
+          },
+          "includeSurfaceVolumes": {
+            "type": "boolean"
+          },
+          "includePipeNetworks": {
+            "type": "boolean"
+          },
+          "includePressureNetworks": {
+            "type": "boolean"
+          },
+          "includeParcelAreas": {
+            "type": "boolean"
+          },
+          "includeAlignmentLengths": {
+            "type": "boolean"
+          },
+          "designSurface": {
+            "type": "string"
+          },
+          "stationInterval": {
+            "type": "number"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_superelevation",
+      "description": "超高聚合工具：读取/设置/设计检查/报告",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "get",
+              "set",
+              "report"
+            ]
+          },
+          "alignmentName": {
+            "type": "string"
+          },
+          "includeRawData": {
+            "type": "boolean"
+          },
+          "designSpeed": {
+            "type": "number"
+          },
+          "normalCrownSlope": {
+            "type": "number"
+          },
+          "attainmentMethod": {
+            "type": "string",
+            "enum": [
+              "AASHTO_2001",
+              "AASHTO_2011",
+              "manual"
+            ]
+          },
+          "pivotPoint": {
+            "type": "string",
+            "enum": [
+              "centerline",
+              "inside_edge",
+              "outside_edge"
+            ]
+          },
+          "outputPath": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "includeRunoffTable": {
+            "type": "boolean"
+          },
+          "includeViolations": {
+            "type": "boolean"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_intersection",
+      "description": "交叉口聚合工具：查询/读取交叉口",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "get"
+            ]
+          },
+          "siteName": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "includeCorridorInfo": {
+            "type": "boolean"
+          },
+          "includeCurbReturns": {
+            "type": "boolean"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "hank_get_selection",
+      "description": "获取当前选中实体：返回当前图形中选中的实体列表",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      }
+    },
+    {
+      "name": "civil3d_sight_distance",
+      "description": "视距聚合工具：停车视距/视距计算",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "calculate",
+              "stopping_distance_check"
+            ]
+          },
+          "designSpeed": {
+            "type": "number"
+          },
+          "speedUnits": {
+            "type": "string",
+            "enum": [
+              "kmh",
+              "mph"
+            ]
+          },
+          "sightDistanceType": {
+            "type": "string",
+            "enum": [
+              "stopping",
+              "passing",
+              "decision"
+            ]
+          },
+          "grade": {
+            "type": "number"
+          },
+          "frictionCoefficient": {
+            "type": "number"
+          },
+          "perceptionReactionTime": {
+            "type": "number"
+          },
+          "standard": {
+            "type": "string",
+            "enum": [
+              "AASHTO",
+              "FHWA",
+              "HCM"
+            ]
+          },
+          "alignmentName": {
+            "type": "string"
+          },
+          "profileName": {
+            "type": "string"
+          },
+          "checkStation": {
+            "type": "number"
+          },
+          "stationStart": {
+            "type": "number"
+          },
+          "stationEnd": {
+            "type": "number"
+          },
+          "stationInterval": {
+            "type": "number"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_detention",
+      "description": "调蓄聚合工具：调蓄池尺寸/水位容积计算",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "basin_size_calculate",
+              "stage_storage"
+            ]
+          },
+          "inflow": {
+            "type": "number"
+          },
+          "outflow": {
+            "type": "number"
+          },
+          "stormDuration": {
+            "type": "number"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "modified_rational",
+              "triangular_hydrograph",
+              "scs_curve_number"
+            ]
+          },
+          "sideSlope": {
+            "type": "number"
+          },
+          "bottomWidth": {
+            "type": "number"
+          },
+          "freeboardDepth": {
+            "type": "number"
+          },
+          "surfaceName": {
+            "type": "string"
+          },
+          "bottomElevation": {
+            "type": "number"
+          },
+          "topElevation": {
+            "type": "number"
+          },
+          "elevationIncrement": {
+            "type": "number"
+          },
+          "outletType": {
+            "type": "string",
+            "enum": [
+              "orifice",
+              "weir",
+              "riser"
+            ]
+          },
+          "outletDiameter": {
+            "type": "number"
+          },
+          "weirLength": {
+            "type": "number"
+          },
+          "dischargeCoefficient": {
+            "type": "number"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_slope_analysis",
+      "description": "边坡几何计算",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "geometry_calculate"
+            ]
+          },
+          "alignmentName": {
+            "type": "string"
+          },
+          "profileName": {
+            "type": "string"
+          },
+          "surfaceName": {
+            "type": "string"
+          },
+          "cutSlopeRatio": {
+            "type": "number"
+          },
+          "fillSlopeRatio": {
+            "type": "number"
+          },
+          "benchWidth": {
+            "type": "number"
+          },
+          "benchHeightInterval": {
+            "type": "number"
+          },
+          "stationStart": {
+            "type": "number"
+          },
+          "stationEnd": {
+            "type": "number"
+          },
+          "stationInterval": {
+            "type": "number"
+          },
+          "roadwayWidth": {
+            "type": "number"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_cost_estimation",
+      "description": "造价聚合工具：支付项导出/材料造价估算",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "pay_items_export",
+              "material_cost_estimate"
+            ]
+          },
+          "outputPath": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "corridorName": {
+            "type": "string"
+          },
+          "baseSurface": {
+            "type": "string"
+          },
+          "designSurface": {
+            "type": "string"
+          },
+          "alignmentName": {
+            "type": "string"
+          },
+          "payItems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "unitPrice": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "code",
+                "description",
+                "unit",
+                "unitPrice"
+              ]
+            }
+          },
+          "includeEarthwork": {
+            "type": "boolean"
+          },
+          "includeCorridorMaterials": {
+            "type": "boolean"
+          },
+          "includePipeLengths": {
+            "type": "boolean"
+          },
+          "includeStructureCounts": {
+            "type": "boolean"
+          },
+          "contingencyPercent": {
+            "type": "number"
+          },
+          "mobilizationPercent": {
+            "type": "number"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_geometry",
+      "description": "几何计算聚合工具：COGO 反算/导线/曲线要素/创建图元",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "cogo_inverse",
+              "cogo_direction_distance",
+              "cogo_traverse",
+              "cogo_curve_solve",
+              "create_line_segment",
+              "create_polyline",
+              "create_3dpolyline",
+              "create_text",
+              "create_mtext"
+            ]
+          },
+          "x1": {
+            "type": "number"
+          },
+          "y1": {
+            "type": "number"
+          },
+          "x2": {
+            "type": "number"
+          },
+          "y2": {
+            "type": "number"
+          },
+          "fromX": {
+            "type": "number"
+          },
+          "fromY": {
+            "type": "number"
+          },
+          "fromZ": {
+            "type": "number"
+          },
+          "bearingDegrees": {
+            "type": "number"
+          },
+          "distance": {
+            "type": "number"
+          },
+          "slope": {
+            "type": "number"
+          },
+          "startX": {
+            "type": "number"
+          },
+          "startY": {
+            "type": "number"
+          },
+          "startZ": {
+            "type": "number"
+          },
+          "courses": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bearingDegrees": {
+                  "type": "number"
+                },
+                "distance": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "slope": {
+                  "type": "number"
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bearingDegrees",
+                "distance"
+              ]
+            }
+          },
+          "isClosed": {
+            "type": "boolean"
+          },
+          "radius": {
+            "type": "number"
+          },
+          "deltaDegrees": {
+            "type": "number"
+          },
+          "length": {
+            "type": "number"
+          },
+          "tangent": {
+            "type": "number"
+          },
+          "chord": {
+            "type": "number"
+          },
+          "endX": {
+            "type": "number"
+          },
+          "endY": {
+            "type": "number"
+          },
+          "endZ": {
+            "type": "number"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                }
+              ]
+            }
+          },
+          "closed": {
+            "type": "boolean"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "z": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "rotation": {
+            "type": "number"
+          },
+          "width": {
+            "type": "number"
+          },
+          "textHeight": {
+            "type": "number"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_drawing",
+      "description": "图纸聚合工具：读取图纸信息/设置/选择集/新建保存",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "info",
+              "new",
+              "save",
+              "undo",
+              "redo",
+              "settings",
+              "selected_objects_info",
+              "list_object_types"
+            ]
+          },
+          "templatePath": {
+            "type": "string"
+          },
+          "saveAs": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "limit": {
+            "type": "number"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_coordinate_system",
+      "description": "读取当前坐标系信息 等",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "info",
+              "transform"
+            ]
+          },
+          "fromSystem": {
+            "type": "string",
+            "enum": [
+              "drawing",
+              "geographic"
+            ]
+          },
+          "toSystem": {
+            "type": "string",
+            "enum": [
+              "drawing",
+              "geographic"
+            ]
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "z": {
+            "type": "number"
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_job",
+      "description": "后台任务聚合工具：启动/取消/查询任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "start",
+              "status",
+              "cancel"
+            ]
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "publish_sheet_pdf",
+              "surface_dem_import",
+              "bulk_qc_report"
+            ]
+          },
+          "parameters": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_workflow",
+      "description": "工作流聚合工具：多步向导（质检/土方/图纸生产等）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "corridor_qc_report",
+              "grading_surface_volume",
+              "surface_comparison_report",
+              "data_shortcut_publish_sync",
+              "data_shortcut_reference_sync",
+              "project_startup",
+              "project_reference_setup",
+              "drawing_readiness_audit",
+              "feature_line_to_grading",
+              "pipe_network_design",
+              "plan_production_publish",
+              "qc_fix_and_verify"
+            ]
+          },
+          "corridorName": {
+            "type": "string"
+          },
+          "outputPath": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "includeAlignments": {
+            "type": "boolean"
+          },
+          "includeProfiles": {
+            "type": "boolean"
+          },
+          "includePipeNetworks": {
+            "type": "boolean"
+          },
+          "includeSurfaces": {
+            "type": "boolean"
+          },
+          "includeLabels": {
+            "type": "boolean"
+          },
+          "baseSurface": {
+            "type": "string"
+          },
+          "comparisonSurface": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "tin_volume",
+              "average_end_area",
+              "prismoidal"
+            ]
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "detailed"
+            ]
+          },
+          "objectType": {
+            "type": "string",
+            "enum": [
+              "surface",
+              "alignment",
+              "profile",
+              "pipe_network",
+              "pressure_network",
+              "corridor",
+              "section_view_group"
+            ]
+          },
+          "objectName": {
+            "type": "string"
+          },
+          "shortcutName": {
+            "type": "string"
+          },
+          "shortcutType": {
+            "type": "string",
+            "enum": [
+              "surface",
+              "alignment",
+              "profile",
+              "pipe_network",
+              "pressure_network",
+              "corridor",
+              "section_view_group"
+            ]
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "projectFolder": {
+                  "type": "string"
+                },
+                "shortcutName": {
+                  "type": "string"
+                },
+                "shortcutType": {
+                  "type": "string",
+                  "enum": [
+                    "surface",
+                    "alignment",
+                    "profile",
+                    "pipe_network",
+                    "pressure_network",
+                    "corridor",
+                    "section_view_group"
+                  ]
+                },
+                "layer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectFolder",
+                "shortcutName",
+                "shortcutType"
+              ]
+            }
+          },
+          "projectFolder": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "templatePath": {
+            "type": "string"
+          },
+          "saveAs": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "featureLineName": {
+            "type": "string"
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "groupDescription": {
+            "type": "string"
+          },
+          "createGroup": {
+            "type": "boolean"
+          },
+          "useProjection": {
+            "type": "boolean"
+          },
+          "criteriaName": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "both"
+            ]
+          },
+          "networkName": {
+            "type": "string"
+          },
+          "partsList": {
+            "type": "string"
+          },
+          "defaultDesignFlow": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "perPipeDesignFlows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pipeName": {
+                  "type": "string"
+                },
+                "designFlow": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "required": [
+                "pipeName",
+                "designFlow"
+              ]
+            }
+          },
+          "manningsN": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "targetVelocityMin": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "targetVelocityMax": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "applyChanges": {
+            "type": "boolean"
+          },
+          "runHydraulicAnalysis": {
+            "type": "boolean"
+          },
+          "designFlow": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minCoverDepth": {
+            "type": "number",
+            "minimum": 0
+          },
+          "minVelocity": {
+            "type": "number",
+            "minimum": 0
+          },
+          "maxVelocity": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minSlope": {
+            "type": "number",
+            "minimum": 0
+          },
+          "tailwaterElevation": {
+            "type": "number"
+          },
+          "sheetSetName": {
+            "type": "string"
+          },
+          "layoutNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "plotStyleTable": {
+            "type": "string"
+          },
+          "paperSize": {
+            "type": "string"
+          },
+          "layerPrefix": {
+            "type": "string"
+          },
+          "checkLineweights": {
+            "type": "boolean"
+          },
+          "checkColors": {
+            "type": "boolean"
+          },
+          "fixSpaces": {
+            "type": "boolean"
+          },
+          "maxNameLength": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "colorIndex": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 255
+          },
+          "lineweight": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "databaseName": {
+            "type": "string"
+          },
+          "filePath": {
+            "type": "string"
+          },
+          "confidenceLevel": {
+            "type": "number"
+          },
+          "applyAdjustment": {
+            "type": "boolean"
+          },
+          "figureName": {
+            "type": "string"
+          },
+          "pointNumbers": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "figureStyle": {
+            "type": "string"
+          },
+          "closed": {
+            "type": "boolean"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "importPoints": {
+            "type": "boolean"
+          },
+          "importAlignments": {
+            "type": "boolean"
+          },
+          "importSurfaces": {
+            "type": "boolean"
+          },
+          "coordinateSystemOverride": {
+            "type": "string"
+          },
+          "duplicatePolicy": {
+            "type": "string",
+            "enum": [
+              "skip",
+              "overwrite",
+              "rename"
+            ]
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_health",
+      "description": "检查插件/图纸状态（在线、卡顿、文档信息）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      }
+    },
+    {
+      "name": "civil3d_docs",
+      "description": "检索 Civil 3D 离线帮助文档与工具能力清单",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list_tool_capabilities",
+              "orchestrate"
+            ]
+          },
+          "domain": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "implemented",
+              "planned"
+            ]
+          },
+          "request": {
+            "type": "string",
+            "minLength": 1
+          },
+          "execute": {
+            "type": "boolean"
+          },
+          "toolName": {
+            "type": "string"
+          },
+          "toolAction": {
+            "type": "string"
+          },
+          "toolParameters": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "name": {
+            "type": "string"
+          },
+          "alignmentName": {
+            "type": "string"
+          },
+          "corridorName": {
+            "type": "string"
+          },
+          "profileName": {
+            "type": "string"
+          },
+          "surfaceName": {
+            "type": "string"
+          },
+          "baseSurface": {
+            "type": "string"
+          },
+          "comparisonSurface": {
+            "type": "string"
+          },
+          "style": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "labelSet": {
+            "type": "string"
+          },
+          "filePath": {
+            "type": "string"
+          },
+          "outputPath": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "gridSpacing": {
+            "type": "number"
+          },
+          "designSpeed": {
+            "type": "number"
+          },
+          "inflow": {
+            "type": "number"
+          },
+          "outflow": {
+            "type": "number"
+          },
+          "bottomElevation": {
+            "type": "number"
+          },
+          "topElevation": {
+            "type": "number"
+          },
+          "payItems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "unitPrice": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "code",
+                "description",
+                "unit",
+                "unitPrice"
+              ]
+            }
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_orchestrate",
+      "description": "编排工具：根据意图自动路由到最合适的域工具",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "type": "string",
+            "minLength": 1
+          },
+          "execute": {
+            "type": "boolean"
+          },
+          "toolName": {
+            "type": "string"
+          },
+          "toolAction": {
+            "type": "string"
+          },
+          "toolParameters": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "name": {
+            "type": "string"
+          },
+          "alignmentName": {
+            "type": "string"
+          },
+          "corridorName": {
+            "type": "string"
+          },
+          "profileName": {
+            "type": "string"
+          },
+          "surfaceName": {
+            "type": "string"
+          },
+          "baseSurface": {
+            "type": "string"
+          },
+          "comparisonSurface": {
+            "type": "string"
+          },
+          "style": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "labelSet": {
+            "type": "string"
+          },
+          "filePath": {
+            "type": "string"
+          },
+          "outputPath": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "gridSpacing": {
+            "type": "number"
+          },
+          "designSpeed": {
+            "type": "number"
+          },
+          "inflow": {
+            "type": "number"
+          },
+          "outflow": {
+            "type": "number"
+          },
+          "bottomElevation": {
+            "type": "number"
+          },
+          "topElevation": {
+            "type": "number"
+          },
+          "payItems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "unitPrice": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "code",
+                "description",
+                "unit",
+                "unitPrice"
+              ]
+            }
+          },
+          "approvalToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      }
+    },
+    {
+      "name": "civil3d_preview_action",
+      "description": "Validates and previews whether a Civil 3D action requires approval before it can execute. This tool never changes the drawing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "toolName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parameters": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "toolName",
+          "action",
+          "parameters"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_request_approval",
+      "description": "Issues a short-lived, single-use approval token for a specific destructive or ambiguous Civil 3D action in the active drawing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "toolName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parameters": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "ttlSeconds": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 600
+          }
+        },
+        "required": [
+          "toolName",
+          "action",
+          "parameters"
+        ]
+      }
+    },
+    {
+      "name": "civil3d_help",
+      "description": "Search installed Autodesk Civil 3D help, retrieve cited topics with images and playable Autodesk videos, inspect index status, or rebuild the local index.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "search",
+              "search_videos",
+              "get_topic",
+              "status",
+              "reindex"
+            ]
+          },
+          "query": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "uri": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^\\d{4}$"
+          },
+          "featureArea": {
+            "type": "string"
+          },
+          "topicType": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "default": 8,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "includeImages": {
+            "default": true,
+            "type": "boolean"
+          },
+          "maxImages": {
+            "default": 3,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "includeVideos": {
+            "default": true,
+            "type": "boolean"
+          },
+          "maxVideos": {
+            "default": 1,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    }
+  ],
+  "resources": [],
+  "prompts": [],
+  "external_endpoints": [
+    {
+      "host": "127.0.0.1",
+      "port": 8080,
+      "protocol": "tcp+jsonrpc",
+      "purpose": "Local AutoCAD / Civil 3D plugin bridge (loopback only)"
+    },
+    {
+      "url": "<user-configured>",
+      "protocol": "https",
+      "purpose": "OpenAI-compatible LLM endpoint chosen by the user (no traffic to our servers)"
+    }
+  ],
+  "autodesk_apis_used": [
+    "AutoCAD .NET API (acdbmgd / acmgd / Windows API)",
+    "AutoCAD LISP bridge (NETLOAD + command invocation)",
+    "Civil 3D .NET API (AeccDbMgd) - optional, plain AutoCAD runs without it"
+  ],
+  "ai_llm_providers": [
+    "User-supplied OpenAI-compatible endpoint (OpenAI / DeepSeek / Qwen / xAI / Zhipu / custom). No bundled key, no traffic to our servers."
+  ]
+}

@@ -58,7 +58,7 @@
     "@anthropic-ai/mcpb": "^2.1.2",
     "@rolldown/binding-win32-x64-msvc": "^1.2.3",
     "@types/node": "^22.13.10",
-    "rimraf": "^5.0.10",
+    "rimraf": "^6.1.5",
     "typescript": "^5.8.2",
     "vitest": "^4.1.0"
   },

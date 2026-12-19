@@ -77,6 +77,6 @@
   <ItemGroup>
     <PackageReference Include="UglyToad.PdfPig" Version="1.7.0-custom-5" />
     <!-- 2026-10-14: 纯托管 webp 解码器（Apache-2.0），不依赖系统 WIC 编解码器 -->
-    <PackageReference Include="SixLabors.ImageSharp" Version="2.1.9" />
+    <PackageReference Include="SixLabors.ImageSharp" Version="3.2.0" />
   </ItemGroup>
 </Project>

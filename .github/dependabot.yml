@@ -1,0 +1,13 @@
+version: 2
+# 2026-12-19: Dependabot 配置（Scorecard Dependency-Update-Tool）
+#
+# 只开 github-actions 生态：workflow 里 actions 已钉到 commit SHA，
+# 由 Dependabot 每周自动把 SHA 跟到新版本（否则钉了 SHA 就等于永远冻住）。
+# npm 生态不在这里配：公开仓是每次发版重建的快照，PR 会被下一次快照覆盖；
+# server/mcp 的依赖在 dev 仓（D:\new-acad）里管，靠 check-dependency-audit 门禁。
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

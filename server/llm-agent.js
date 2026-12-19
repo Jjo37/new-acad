@@ -178,8 +178,24 @@ function planFileFor(project) {
   const safe = String(project || '').trim().replace(/[\\/:*?"<>|]/g, '_');
   return safe ? path.join(__dirname, '..', 'exchange', 'projects', safe, 'plan.json') : path.join(__dirname, '..', 'exchange', 'plan.json');
 }
-function loadPlanFile(project) {
-  try { const f = planFileFor(project); if (fs.existsSync(f)) return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { /* 坏文件→忽略，不阻塞任务 */ }
+// 2026-12-19: plan.json 过期保护 —— 事故：12-08 的「把 Plan and Profile.dwg 翻译成中文图纸」计划在全局
+//   exchange/plan.json 躺了 11 天，每轮都被塞进 system prompt「当前任务计划」；12-19 描摹任务无进展停下时，
+//   把旧计划清单打印进回答（Bro 实机反馈「面板记忆混乱」）。checkpoint 早就有 24h 过期，计划反而没有。
+//   现在：updatedAt 超过 PLAN_MAX_AGE_MS 或所有步骤已完成 → 不加载（文件留着，不删用户数据）。
+const PLAN_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+function loadPlanFile(project, nowMs) {
+  try {
+    const f = planFileFor(project);
+    if (!fs.existsSync(f)) return null;
+    const p = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (!p || !Array.isArray(p.steps)) return null;
+    const at = Date.parse(p.updatedAt || '');
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    if (!Number.isFinite(at)) { console.error('[PLAN] ignore plan without updatedAt: ' + f); return null; }
+    if (now - at > PLAN_MAX_AGE_MS) { console.error('[PLAN] ignore stale plan (' + Math.round((now - at) / 3600000) + 'h): ' + f); return null; }
+    if (p.steps.length && p.steps.every((x) => x && x.status === 'done')) { console.error('[PLAN] ignore finished plan: ' + f); return null; }
+    return p;
+  } catch (e) { /* 坏文件→忽略，不阻塞任务 */ }
   return null;
 }
 function savePlanFile(project) {
@@ -1635,7 +1651,7 @@ function validateToolGroups(messages) {
   return problems;
 }
 
-module.exports = { handleMessage, SYSTEM_PROMPT, callLLM, probeModel, parseSseChatCompletion, diagnoseLlmError, loadMemory, saveMemory, revertMemory, loadKnowledge, loadKnowledgeIndex, loadMemoryIndex, loadUserKbIndex, summarizeCalls, renderHistory, loadCheckpoint, saveCheckpoint, clearCheckpoint, checkpointFileFor, persistCompactionCheckpoint, ingestUserKnowledge, searchUserKnowledge, MEMORY_FILE, KNOWLEDGE_FILE, clearActivePlan, hasActivePlan, consumeNewTask, estimateMessagesBytes, validateToolGroups, spillIfLarge, spillLargestToolMsg };
+module.exports = { handleMessage, SYSTEM_PROMPT, callLLM, probeModel, parseSseChatCompletion, diagnoseLlmError, loadMemory, saveMemory, revertMemory, loadKnowledge, loadKnowledgeIndex, loadMemoryIndex, loadUserKbIndex, summarizeCalls, renderHistory, loadCheckpoint, saveCheckpoint, clearCheckpoint, checkpointFileFor, persistCompactionCheckpoint, ingestUserKnowledge, searchUserKnowledge, MEMORY_FILE, KNOWLEDGE_FILE, clearActivePlan, hasActivePlan, loadPlanFile, planFileFor, PLAN_MAX_AGE_MS, consumeNewTask, estimateMessagesBytes, validateToolGroups, spillIfLarge, spillLargestToolMsg };
 
 // 2026-08-11: 供 relay 外部调用（/plan/clear 端点 + /clear all 联动）
 function clearActivePlan(project) { activePlan = null; try { savePlanFile(project); } catch (_) { /* best-effort: 删计划文件失败不阻塞 */ } clearCheckpoint(project); }   // 2026-11-13: 计划清了=任务结束，检查点一并清（防下次误当续接）

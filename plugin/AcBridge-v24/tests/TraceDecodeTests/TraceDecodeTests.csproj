@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 2026-12-20 (v1.21.0): ImageSharp 兜底解码的常驻回归 —— 只编译零 Autodesk 依赖的 TraceDecode.cs。
+       黄金值来自 ImageSharp 2.1.9 与 3.2.0 双版本实测（14/14 哈希相同），存的是像素级输出的 sha256 前缀。
+       fixtures/ 是用 ImageSharp 2.1.9 一次性生成后入库的（97x61 确定性图案，7 个文件 54KB）。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>TraceDecodeTests</AssemblyName>
+    <RootNamespace>Civil3DMcpPlugin.Tests</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>$(NoWarn);NU1902;NU1903;NU1904</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\TraceDecode.cs" />
+    <PackageReference Include="SixLabors.ImageSharp" Version="3.2.0" />
+  </ItemGroup>
+</Project>

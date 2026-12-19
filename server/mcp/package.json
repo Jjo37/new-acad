@@ -58,9 +58,10 @@
     "@anthropic-ai/mcpb": "^2.1.2",
     "@rolldown/binding-win32-x64-msvc": "^1.2.3",
     "@types/node": "^22.13.10",
-    "rimraf": "^5.0.10",
+    "rimraf": "^6.1.5",
     "typescript": "^5.8.2",
-    "vitest": "^4.1.0"
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "tmp": "^0.2.7",
@@ -69,6 +70,11 @@
     "qs": "6.17.1",
     "fast-uri": "4.2.3",
     "undici": "8.13.1",
-    "cross-spawn": "^7.1.2"
+    "cross-spawn": "^7.1.2",
+    "css-what": "8.1.0",
+    "node-forge": "1.4.5",
+    "@anthropic-ai/mcpb": {
+      "zod": "4.6.7"
+    }
   }
 }

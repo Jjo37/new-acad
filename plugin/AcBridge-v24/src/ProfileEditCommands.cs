@@ -223,7 +223,7 @@ public static class ProfileEditCommands
 
       pviCountBefore = profile.PVIs.Count;
       var targetPvi = FindPviNearStation(profile.PVIs, station)
-        ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"No PVI found near station {station} in profile '{profileName}'.");
+        ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", PviNotFoundMessage(profile, station, profileName));
       try
       {
         profile.PVIs.RemoveAt(targetPvi.RawStation, targetPvi.Elevation);
@@ -284,7 +284,7 @@ public static class ProfileEditCommands
       {
         throw new JsonRpcDispatchException(
           "CIVIL3D.OBJECT_NOT_FOUND",
-          $"No PVI found near station {pviStation} in profile '{profileName}'.");
+          PviNotFoundMessage(profile, pviStation, profileName));
       }
 
       entitiesBefore = profile.Entities.Count;
@@ -605,6 +605,11 @@ public static class ProfileEditCommands
       $"Profile view '{name}' was not found in model space.");
   }
 
+  // 2026-12-20 (v1.21.0): 加距离阈值 —— 旧实现「取最近的 PVI」没有上限：桩号打错（比如多写一位）
+  // 也会静默命中最近的那一个（删除/改高程/加竖曲线错对象）。现在超出容差一律 null，
+  // 由调用方抛 OBJECT_NOT_FOUND 并带最近桩号候选（PviNotFoundMessage）。
+  // 容差 0.05 m：桩号读数通常精确到 mm（F3），留一半给 AI 抄数/格式化误差。
+  private const double PviStationTolerance = 0.05;
   private static ProfilePVI? FindPviNearStation(ProfilePVICollection pvis, double targetStation)
   {
     ProfilePVI? closest = null;
@@ -620,7 +625,19 @@ public static class ProfileEditCommands
       }
     }
 
+    if (closest == null || minDist > PviStationTolerance) return null;
     return closest;
+  }
+
+  // 找不到时的提示：带上最近 3 个 PVI 桩号，让 AI 自己纠错（不是猜一个最近的改掉）。
+  private static string PviNotFoundMessage(Profile profile, double station, string profileName)
+  {
+    var nearest = new List<double>();
+    foreach (ProfilePVI pvi in profile.PVIs) nearest.Add(pvi.RawStation);
+    var ranked = nearest.OrderBy(x => Math.Abs(x - station)).Take(3).Select(x => x.ToString("F3"));
+    var hint = string.Join(", ", ranked);
+    return $"No PVI within {PviStationTolerance:G} m of station {station} in profile '{profileName}'"
+      + (hint.Length > 0 ? "; nearest station(s): " + hint : "; the profile has no PVIs") + ".";
   }
 
   /// <summary>

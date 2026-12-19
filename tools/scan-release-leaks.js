@@ -25,6 +25,10 @@ const rules = [
   { name: '疑似 GitHub token', re: /\b(ghp_|github_pat_)[A-Za-z0-9_]{20,}/, severity: 'high' },
   { name: '明文 Bearer 长串', re: /Bearer\s+[A-Za-z0-9_\-.]{30,}/, severity: 'high' },
   { name: '内部开发档案', re: /^(DASHBOARD|BOOTSTRAP|ROADMAP)\.md$|^(project-(review|context-plan|improvement-plan)|optimization-tasks|relay-llm-agent-plan|command-methods-assessment|deployment-package|ai-sac-subassembly-plan)/, severity: 'medium', nameOnly: true },
+  // 2026-12-19: ImageSharp 3.x 起构建要 Six Labors 许可证 key —— 凭证只能放仓外（~/.sixlabors + 环境变量）
+  { name: 'SixLabors 许可证文件', re: /^sixlabors\.lic$/i, severity: 'high', nameOnly: true },
+  { name: 'SixLabors 许可证 ID', re: /\bctm_[a-z0-9]{16,}\b/i, severity: 'high' },
+  { name: 'SixLabors 许可证 key 字面值', re: /SixLaborsLicenseKey\s*[=:]\s*["']?(?!\$)[A-Za-z0-9_\-]{8,}/, severity: 'high' },
 ];
 
 const hits = [];

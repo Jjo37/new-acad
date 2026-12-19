@@ -6,20 +6,20 @@
   "compilationOptions": {},
   "targets": {
     ".NETCoreApp,Version=v10.0": {
-      "Civil3DMcpPlugin/1.20.1": {
+      "Civil3DMcpPlugin/1.21.0": {
         "dependencies": {
-          "SixLabors.ImageSharp": "2.1.9",
+          "SixLabors.ImageSharp": "3.2.0",
           "UglyToad.PdfPig": "1.7.0-custom-5"
         },
         "runtime": {
           "Civil3DMcpPlugin.dll": {}
         }
       },
-      "SixLabors.ImageSharp/2.1.9": {
+      "SixLabors.ImageSharp/3.2.0": {
         "runtime": {
-          "lib/netcoreapp3.1/SixLabors.ImageSharp.dll": {
-            "assemblyVersion": "2.0.0.0",
-            "fileVersion": "2.1.9.0",
+          "lib/net6.0/SixLabors.ImageSharp.dll": {
+            "assemblyVersion": "3.0.0.0",
+            "fileVersion": "3.2.0.0",
             "localPath": "SixLabors.ImageSharp.dll"
           }
         }
@@ -90,17 +90,17 @@
     }
   },
   "libraries": {
-    "Civil3DMcpPlugin/1.20.1": {
+    "Civil3DMcpPlugin/1.21.0": {
       "type": "project",
       "serviceable": false,
       "sha512": ""
     },
-    "SixLabors.ImageSharp/2.1.9": {
+    "SixLabors.ImageSharp/3.2.0": {
       "type": "package",
       "serviceable": true,
-      "sha512": "sha512-VcjfKbOExie3RgZGrQL1jJMI4iZ3J9B6ifDo2QpDVJUYhTZKVcKnBhpNOHqbvNjHgadAks1jzhRjB7OZet1PJA==",
-      "path": "sixlabors.imagesharp/2.1.9",
-      "hashPath": "sixlabors.imagesharp.2.1.9.nupkg.sha512"
+      "sha512": "sha512-TuT4QJUKO1xn6HPiH7dzadQg9eI9uin+sS+pJHAjHr0nN+k9mhgJc8XKe4WU9QJ7/mNvbK6+32d2ofUf30+bqQ==",
+      "path": "sixlabors.imagesharp/3.2.0",
+      "hashPath": "sixlabors.imagesharp.3.2.0.nupkg.sha512"
     },
     "UglyToad.PdfPig/1.7.0-custom-5": {
       "type": "package",

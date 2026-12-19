@@ -91,3 +91,7 @@ _commitmsg.txt
 # 打包专用 node 便携版（93MB，不进 git）
 tools/.pack-node/
 acad.err
+
+# 2026-12-19: Six Labors 许可证（ImageSharp 3.x 构建凭证）—— 只放 ~/.sixlabors + 环境变量 SixLaborsLicenseFile，绝不进仓
+sixlabors.lic
+**/sixlabors.lic

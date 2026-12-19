@@ -158,6 +158,34 @@ t('wiring: task-boundary clears checkpoint', () => {
   assert.ok(/pendingNewTask = true; clearCheckpoint\(projectName\);/.test(agentSrc), 'new-task boundary does not clear checkpoint');
 });
 
+
+// ---- 2026-12-19: 计划过期保护（旧计划 11 天后仍在注入 → 新任务回答混进旧计划清单）----
+//   变异：去掉 age 判断 → 第 1 条 FAIL；去掉 finished 判断 → 第 3 条 FAIL。
+const { loadPlanFile, planFileFor, PLAN_MAX_AGE_MS } = A;
+t('loadPlanFile: fresh plan loads', () => {
+  const f = planFileFor(PROJ);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const plan = { goal: 'g', steps: [{ text: 'a', status: 'pending' }], updatedAt: new Date().toISOString() };
+  fs.writeFileSync(f, JSON.stringify(plan), 'utf8');
+  assert.ok(loadPlanFile(PROJ), "fresh plan should load");
+});
+t('loadPlanFile: stale plan (> PLAN_MAX_AGE_MS) is ignored', () => {
+  const f = planFileFor(PROJ);
+  const old = new Date(Date.now() - PLAN_MAX_AGE_MS - 3600 * 1000).toISOString();
+  fs.writeFileSync(f, JSON.stringify({ goal: 'g', steps: [{ text: 'a', status: 'pending' }], updatedAt: old }), 'utf8');
+  assert.strictEqual(loadPlanFile(PROJ), null, "stale plan must be ignored");
+});
+t('loadPlanFile: all-done plan is ignored', () => {
+  const f = planFileFor(PROJ);
+  fs.writeFileSync(f, JSON.stringify({ goal: 'g', steps: [{ text: 'a', status: 'done' }], updatedAt: new Date().toISOString() }), 'utf8');
+  assert.strictEqual(loadPlanFile(PROJ), null, "finished plan must be ignored");
+});
+t('loadPlanFile: plan without updatedAt is ignored', () => {
+  const f = planFileFor(PROJ);
+  fs.writeFileSync(f, JSON.stringify({ goal: 'g', steps: [{ text: 'a', status: 'pending' }] }), 'utf8');
+  assert.strictEqual(loadPlanFile(PROJ), null, "plan without updatedAt must be ignored");
+});
+
 // 清理测试项目目录
 try {
   const dir = path.dirname(checkpointFileFor(PROJ));

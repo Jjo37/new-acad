@@ -144,6 +144,18 @@ try {
         Where-Object { $_.Name -ne 'Civil3DMcpPlugin.dll' } |
         ForEach-Object { Copy-Item $_.FullName $bundleWin -Force -ErrorAction SilentlyContinue }
       if (Test-Path "..\runtimes") { Copy-Item "..\runtimes" $bundleWin -Recurse -Force -ErrorAction SilentlyContinue }
+      # 2026-12-16: also refresh the user guide + PackageContents. Only the DLL used to be synced,
+      #   so the palette manual stayed at v1.18.1 while the plugin was already 1.20.x.
+      $bundleContents = Split-Path $bundleWin -Parent
+      $bundleRoot = Split-Path $bundleContents -Parent
+      $manualSrc = Join-Path $ROOT "使用手册.html"
+      if (Test-Path $manualSrc) {
+        Copy-Item $manualSrc (Join-Path $bundleContents "使用手册.html") -Force -ErrorAction SilentlyContinue
+        $helpDir = Join-Path $bundleContents "Help"
+        if (Test-Path $helpDir) { Copy-Item $manualSrc (Join-Path $helpDir "index.html") -Force -ErrorAction SilentlyContinue }
+      }
+      $pcSrc = Join-Path $ROOT "tools\bundle\PackageContents.xml"
+      if (Test-Path $pcSrc) { Copy-Item $pcSrc (Join-Path $bundleRoot "PackageContents.xml") -Force -ErrorAction SilentlyContinue }
       Write-Host "[OK] copied to autoloader bundle: $bundleWin" -ForegroundColor Green
     } catch {
       Write-Host "[WARN] bundle sync failed (C3D still running?): $($_.Exception.Message)" -ForegroundColor Yellow

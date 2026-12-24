@@ -47,19 +47,24 @@ public static class HankRibbon
     System.Threading.Interlocked.Exchange(ref _hooked, 0);
   }
 
+  private static long _lastEnsureTicks;
+
   private static void OnIdle(object? sender, EventArgs e)
   {
+    // 2026-12-24: keep the hook for the lifetime of the plugin. AutoCAD rebuilds the Ribbon when the
+    // workspace changes / a template loads — the code-created tab is dropped with it. We used to
+    // unhook after the first success, so the tab stayed missing (2025 real host: HANK_RIBBON_STATUS
+    // -> "ribbon=ready tab=missing" after a document switch). Re-check on every idle, throttled.
+    var now = Environment.TickCount64;
+    if (now - _lastEnsureTicks < 500) return;
+    _lastEnsureTicks = now;
     try
     {
-      if (Ensure())
-      {
-        try { AcadApp.Idle -= OnIdle; } catch { /* teardown is best-effort */ }
-      }
+      Ensure(); // idempotent: true when the tab exists; recreates it when it is missing
     }
     catch (System.Exception ex)
     {
       PluginLog.Warn("Ribbon", "ribbon build failed: " + ex.Message);
-      try { AcadApp.Idle -= OnIdle; } catch { /* teardown is best-effort */ }
     }
   }
 

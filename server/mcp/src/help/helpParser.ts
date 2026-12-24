@@ -1,8 +1,20 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import * as cheerio from "cheerio";
-import type { AnyNode } from "domhandler";
+import { isTag } from "domhandler";
+import type { AnyNode, Document, Element } from "domhandler";
+import {
+  attribute,
+  childElements,
+  closestElement,
+  elementText,
+  hasClassName,
+  nextElement,
+  parseHtmlDocument,
+  queryAll,
+  queryOne,
+  removeAll,
+} from "./domQuery.js";
 import { assertPathInsideHelpRoot } from "./helpDiscovery.js";
 import type {
   HelpImageRef,
@@ -97,29 +109,27 @@ export function parseHelpTopic(
     : raw;
   if (!html) return undefined;
 
-  const $ = cheerio.load(html);
-  $("script, style, noscript, .footer-block, .footer-license-block").remove();
-  const title = cleanText($("h1").first().text() || $("title").first().text());
-  const contentRoot = $(".body_content, #body-content").first().length
-    ? $(".body_content, #body-content").first()
-    : $("body").first();
-  const plainBody = cleanText(contentRoot.text());
+  const document = parseHtmlDocument(html);
+  removeAll(document, "script, style, noscript, .footer-block, .footer-license-block");
+  const title = cleanText(elementText(queryOne(document, "h1")) || elementText(queryOne(document, "title")));
+  const contentRoot = queryOne(document, ".body_content, #body-content") ?? queryOne(document, "body");
+  if (!contentRoot) return undefined;
+  const plainBody = cleanText(elementText(contentRoot));
   if (!title || plainBody.length < EMPTY_BODY_MINIMUM) return undefined;
 
-  const topicId = meta($, "topicid") ?? guidFromPath(safePath) ?? stableHash(safePath, 20);
-  const version = configuredVersion ?? meta($, "release") ?? detectVersion(html) ?? "unknown";
-  const productCode = meta($, "product") ?? "CIV3D";
-  const headings = $("h1, h2, h3")
-    .toArray()
-    .map((node) => cleanText($(node).text()))
+  const topicId = meta(document, "topicid") ?? guidFromPath(safePath) ?? stableHash(safePath, 20);
+  const version = configuredVersion ?? meta(document, "release") ?? detectVersion(html) ?? "unknown";
+  const productCode = meta(document, "product") ?? "CIV3D";
+  const headings = queryAll(document, "h1, h2, h3")
+    .map((node) => cleanText(elementText(node)))
     .filter(Boolean)
     .slice(0, 12);
-  const images = extractImages($, contentRoot, root, safePath, version);
-  const markdown = renderMarkdown($, contentRoot, images, safePath);
-  const summary = meta($, "description") ?? firstSentence(plainBody) ?? title;
+  const images = extractImages(contentRoot, root, safePath, version);
+  const markdown = renderMarkdown(contentRoot, images, safePath);
+  const summary = meta(document, "description") ?? firstSentence(plainBody) ?? title;
   const featureArea = inferFeatureArea(`${title}\n${headings.join("\n")}\n${plainBody}`);
-  const topicType = inferTopicType(meta($, "topic-type") ?? "", title, plainBody);
-  const relatedTopicIds = extractRelatedTopicIds($);
+  const topicType = inferTopicType(meta(document, "topic-type") ?? "", title, plainBody);
+  const relatedTopicIds = extractRelatedTopicIds(document);
   const tags = inferTags(`${title}\n${plainBody}`, featureArea, topicType);
   const contentHash = `sha256:${crypto.createHash("sha256").update(markdown).digest("hex")}`;
   const id = stableHash(`${version}:${topicId}`, 16);
@@ -191,38 +201,37 @@ function decodeJsStringLiteral(literal: string): string | undefined {
 }
 
 function extractImages(
-  $: cheerio.CheerioAPI,
-  rootElement: cheerio.Cheerio<AnyNode>,
+  rootElement: Element,
   helpRoot: string,
   sourcePath: string,
   version: string,
 ): HelpImageRef[] {
   const images = new Map<string, HelpImageRef>();
-  rootElement.find("img[src]").each((_, node) => {
-    const element = $(node);
-    const source = element.attr("src");
-    if (!source || /^(?:https?:|data:)/i.test(source)) return;
-    if (element.hasClass("adsk-glyph-arrow") || element.closest(".uifinderbtn").length > 0) return;
+  for (const element of queryAll(rootElement, "img[src]")) {
+    const source = attribute(element, "src");
+    if (!source || /^(?:https?:|data:)/i.test(source)) continue;
+    if (hasClassName(element, "adsk-glyph-arrow") || closestElement(element, ".uifinderbtn")) continue;
     const assetPath = path.resolve(path.dirname(sourcePath), source);
     const fileName = path.basename(assetPath).toLowerCase();
-    if (DECORATIVE_IMAGE_NAMES.has(fileName)) return;
+    if (DECORATIVE_IMAGE_NAMES.has(fileName)) continue;
 
     let safeAssetPath: string;
     try {
       safeAssetPath = assertPathInsideHelpRoot(helpRoot, assetPath);
     } catch {
-      return;
+      continue;
     }
-    if (!fs.existsSync(safeAssetPath) || !fs.statSync(safeAssetPath).isFile()) return;
+    if (!fs.existsSync(safeAssetPath) || !fs.statSync(safeAssetPath).isFile()) continue;
 
     const relativePath = path.relative(helpRoot, safeAssetPath).replace(/\\/g, "/");
     const id = stableHash(relativePath.toLowerCase(), 16);
-    if (images.has(id)) return;
+    if (images.has(id)) continue;
     const size = fs.statSync(safeAssetPath).size;
     const dimensions = readImageDimensions(safeAssetPath);
-    const alt = cleanText(element.attr("alt") || element.attr("title") || "");
+    const alt = cleanText(attribute(element, "alt") || attribute(element, "title") || "");
+    const captionAnchor = closestElement(element, "p, div, td");
     const nearbyCaption = cleanText(
-      element.closest("p, div, td").next("p, div").first().text(),
+      elementText(captionAnchor ? nextElement(captionAnchor, "p, div") : undefined),
     );
     const caption = /^(?:figure|image|illustration)\b/i.test(nearbyCaption)
       ? nearbyCaption.slice(0, 240)
@@ -238,81 +247,81 @@ function extractImages(
       height: dimensions?.height,
       size,
     });
-  });
+  }
   return [...images.values()];
 }
 
 function renderMarkdown(
-  $: cheerio.CheerioAPI,
-  rootElement: cheerio.Cheerio<AnyNode>,
+  rootElement: Element,
   images: HelpImageRef[],
   sourcePath: string,
 ): string {
   const imageByPath = new Map(images.map((image) => [path.normalize(image.path), image]));
   const lines: string[] = [];
-  rootElement.children().each((_, node) => renderNode($, node, lines, imageByPath, sourcePath));
+  for (const node of childElements(rootElement)) {
+    renderNode(node, lines, imageByPath, sourcePath);
+  }
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function renderNode(
-  $: cheerio.CheerioAPI,
   node: AnyNode,
   lines: string[],
   imageByPath: Map<string, HelpImageRef>,
   sourcePath: string,
 ): void {
-  const element = $(node);
+  if (!isTag(node)) return;
   const tag = String((node as { tagName?: string }).tagName ?? "").toLowerCase();
   if (!tag) return;
 
   if (/^h[1-6]$/.test(tag)) {
-    const text = cleanText(element.text());
+    const text = cleanText(elementText(node));
     if (text) lines.push(`${"#".repeat(Math.min(Number(tag.slice(1)), 6))} ${text}`, "");
     return;
   }
   if (tag === "p") {
-    const text = cleanText(element.clone().find("img").remove().end().text());
+    // <img> is a void element: it contributes no text, so no clone/remove is needed to get the text.
+    const text = cleanText(elementText(node));
     if (text) lines.push(text, "");
-    element.find("img[src]").each((_, image) => renderImage($, image, lines, imageByPath, sourcePath));
+    for (const image of queryAll(node, "img[src]")) renderImage(image, lines, imageByPath, sourcePath);
     return;
   }
   if (tag === "ol" || tag === "ul") {
-    element.children("li").each((index, item) => {
-      const text = cleanText($(item).clone().find("img").remove().end().text());
+    childElements(node, "li").forEach((item, index) => {
+      const text = cleanText(elementText(item));
       if (text) lines.push(`${tag === "ol" ? `${index + 1}.` : "-"} ${text}`);
-      $(item).find("img[src]").each((_, image) => renderImage($, image, lines, imageByPath, sourcePath));
+      for (const image of queryAll(item, "img[src]")) renderImage(image, lines, imageByPath, sourcePath);
     });
     lines.push("");
     return;
   }
   if (tag === "table") {
-    const rows = element.find("tr").toArray().map((row) =>
-      $(row).find("th, td").toArray().map((cell) => cleanText($(cell).text()))
+    const rows = queryAll(node, "tr").map((row) =>
+      queryAll(row, "th, td").map((cell) => cleanText(elementText(cell)))
     ).filter((row) => row.some(Boolean));
     for (const row of rows) lines.push(`| ${row.join(" | ")} |`);
     if (rows.length > 0) lines.push("");
-    element.find("img[src]").each((_, image) => renderImage($, image, lines, imageByPath, sourcePath));
+    for (const image of queryAll(node, "img[src]")) renderImage(image, lines, imageByPath, sourcePath);
     return;
   }
   if (tag === "img") {
-    renderImage($, node, lines, imageByPath, sourcePath);
+    renderImage(node, lines, imageByPath, sourcePath);
     return;
   }
   if (tag === "br") {
     lines.push("");
     return;
   }
-  element.children().each((_, child) => renderNode($, child, lines, imageByPath, sourcePath));
+  for (const child of childElements(node)) renderNode(child, lines, imageByPath, sourcePath);
 }
 
 function renderImage(
-  $: cheerio.CheerioAPI,
-  node: AnyNode,
+  node: Element,
   lines: string[],
   imageByPath: Map<string, HelpImageRef>,
   sourcePath: string,
 ): void {
-  const source = $(node).attr("src");
+  const source = attribute(node, "src");
   if (!source) return;
   const resolved = path.normalize(path.resolve(path.dirname(sourcePath), source));
   const image = imageByPath.get(resolved);
@@ -346,8 +355,9 @@ function mimeTypeFor(filePath: string): string {
   return "application/octet-stream";
 }
 
-function meta($: cheerio.CheerioAPI, name: string): string | undefined {
-  const value = $(`meta[name="${name}"]`).first().attr("content");
+function meta(document: Document, name: string): string | undefined {
+  const element = queryOne(document, `meta[name="${name}"]`);
+  const value = element ? attribute(element, "content") : undefined;
   const cleaned = cleanText(value ?? "");
   return cleaned || undefined;
 }
@@ -423,12 +433,12 @@ function inferTags(text: string, featureArea: string, topicType: HelpTopicType):
   return [...tags].sort();
 }
 
-function extractRelatedTopicIds($: cheerio.CheerioAPI): string[] {
+function extractRelatedTopicIds(document: Document): string[] {
   const ids = new Set<string>();
-  $("a[href]").each((_, node) => {
-    const guid = ($(node).attr("href") ?? "").match(/GUID-[A-F0-9-]+/i)?.[0];
+  for (const node of queryAll(document, "a[href]")) {
+    const guid = (attribute(node, "href") ?? "").match(/GUID-[A-F0-9-]+/i)?.[0];
     if (guid) ids.add(guid.toUpperCase());
-  });
+  }
   return [...ids].slice(0, 80);
 }
 

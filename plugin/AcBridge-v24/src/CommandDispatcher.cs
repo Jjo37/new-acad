@@ -19,6 +19,10 @@ public static class CommandDispatcher
 
   private static Task<object?> DispatchInnerAsync(string method, JsonObject? parameters, CancellationToken cancellationToken)
   {
+    // 2026-12-24: 重操作直接调用也自动进后台 job（与 rebuildCorridor 同形）。以前只有显式 startJob 才异步，
+    //   直接调用走同步通道 → 撞 25s 超时（Discussion #15 承诺项）。job 内部二次 dispatch 时 isJob=true，放行。
+    if (!PluginRuntime.GetCurrentRequestIsJob() && JobCommands.IsAutoJobMethod(method))
+      return JobCommands.StartJobForMethodAsync(method, parameters);
   return method switch
   {
       "getCivil3DHealth" => DrawingCommands.GetCivil3DHealthAsync(),

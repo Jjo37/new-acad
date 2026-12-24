@@ -4,7 +4,7 @@
 .DESCRIPTION
   1. 校验 dist/（build-dist.ps1 产物）存在
   2. 从 package.json 读版本号，生成 installer.iss
-  3. ISCC.exe 编译 → new-acad-setup-v<版本>.exe
+  3. ISCC.exe 编译 → hank-setup-v<版本>.exe
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File build-installer.ps1
 .NOTES
@@ -42,10 +42,10 @@ Write-Host "===== 编译安装器 $ARTIFACT =====" -ForegroundColor Cyan
 
 # ---------- 3. 生成 installer.iss ----------
 $ISS = @"
-; new-acad 安装器定义（由 build-installer.ps1 自动生成，勿手改）
-#define MyAppName "new-acad AI 助手"
+; Hank 安装器定义（由 build-installer.ps1 自动生成，勿手改）
+#define MyAppName "Hank"
 #define MyAppVersion "$VERSION"
-#define MyAppPublisher "new-acad"
+#define MyAppPublisher "Hank"
 #define MyAppExeName "使用手册.html"
 
 [Setup]
@@ -53,18 +53,20 @@ AppId={{8A3C9E21-2F5B-4D6E-9C1A-AC0D81D62026}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\new-acad
-DefaultGroupName=new-acad
+DefaultDirName={autopf}\Hank
+DefaultGroupName=Hank
 DisableProgramGroupPage=no
 PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#SourcePath}
-OutputBaseFilename=new-acad-setup-$ARTIFACT
+OutputBaseFilename=hank-setup-$ARTIFACT
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayName=new-acad {#MyAppVersion}
+UninstallDisplayName=Hank {#MyAppVersion}
 UninstallDisplayIcon={app}\node.exe
+; 2026-12-21 (Marketplace review): app icon. Source: tools/make-icon.py -> tools\public-templates\icon.ico
+SetupIconFile=$ROOT\tools\public-templates\icon.ico
 CloseApplications=no
 RestartApplications=no
 
@@ -73,12 +75,12 @@ Name: "chinesesimplified"; MessagesFile: "{#SourcePath}tools\ChineseSimplified.i
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
-chinesesimplified.CleanUserDataPrompt=卸载 new-acad 前，请选择怎么处理你的数据。\n\n“是” = 删除个人数据：AI 服务密钥、程序配置、项目文件、AI 记忆和本机用户知识库（user-knowledge\ 及其缓存）。删除后无法恢复。\n“否” = 只卸载程序，保留这些数据，方便以后重装（推荐）。\n\n无论选哪个，程序文件、旧插件和运行日志都会清理。
-english.CleanUserDataPrompt=Before removing new-acad, what should happen to your data?\n\nYes = delete personal data: AI service keys, app settings, project files, AI memory and the local user knowledge base (user-knowledge\ and its cache). This cannot be undone.\nNo = uninstall the program only and keep this data for a future reinstall (recommended).\n\nEither way, program files, old plugin files and runtime logs are removed.
-chinesesimplified.UninstallCleanDone=new-acad 已卸载，程序文件和个人数据都已删除。\n\n如果这个文件夹还在，可以直接删除：\n%1
-chinesesimplified.UninstallKeepDone=new-acad 已卸载，程序文件已清理。\n\n你的数据保留在这个文件夹：\n%1\n\n包括：配置、项目文件、AI 记忆和用户知识库。\n以后重装可以直接接着用；不需要时再手动删除这个文件夹。
-english.UninstallCleanDone=new-acad has been uninstalled. Program files and personal data were removed.\n\nIf this folder still exists, you can delete it: %1
-english.UninstallKeepDone=new-acad has been uninstalled. Program files were removed.\n\nYour data is still in this folder:\n%1\n\nIt includes your settings, project files, AI memory and your knowledge base.\nA future reinstall can pick it up; delete the folder manually when you no longer need it.
+chinesesimplified.CleanUserDataPrompt=卸载 Hank 前，请选择怎么处理你的数据。\n\n“是” = 删除个人数据：AI 服务密钥、程序配置、项目文件、AI 记忆和本机用户知识库（user-knowledge\ 及其缓存）。删除后无法恢复。\n“否” = 只卸载程序，保留这些数据，方便以后重装（推荐）。\n\n无论选哪个，程序文件、旧插件和运行日志都会清理。
+english.CleanUserDataPrompt=Before removing Hank, what should happen to your data?\n\nYes = delete personal data: AI service keys, app settings, project files, AI memory and the local user knowledge base (user-knowledge\ and its cache). This cannot be undone.\nNo = uninstall the program only and keep this data for a future reinstall (recommended).\n\nEither way, program files, old plugin files and runtime logs are removed.
+chinesesimplified.UninstallCleanDone=Hank 已卸载，程序文件和个人数据都已删除。\n\n如果这个文件夹还在，可以直接删除：\n%1
+chinesesimplified.UninstallKeepDone=Hank 已卸载，程序文件已清理。\n\n你的数据保留在这个文件夹：\n%1\n\n包括：配置、项目文件、AI 记忆和用户知识库。\n以后重装可以直接接着用；不需要时再手动删除这个文件夹。
+english.UninstallCleanDone=Hank has been uninstalled. Program files and personal data were removed.\n\nIf this folder still exists, you can delete it: %1
+english.UninstallKeepDone=Hank has been uninstalled. Program files were removed.\n\nYour data is still in this folder:\n%1\n\nIt includes your settings, project files, AI memory and your knowledge base.\nA future reinstall can pick it up; delete the folder manually when you no longer need it.
 
 [Files]
 Source: "{#SourcePath}\dist\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: "uninstall.ps1,config.json,server\memory\agent-memory.md,server\memory\knowledge.md"
@@ -93,7 +95,7 @@ Filename: "{app}\使用手册.html"; Flags: postinstall skipifsilent shellexec; 
 
 [Icons]
 Name: "{group}\使用手册"; Filename: "{app}\使用手册.html"
-Name: "{group}\卸载 new-acad"; Filename: "{uninstallexe}"
+Name: "{group}\卸载 Hank"; Filename: "{uninstallexe}"
 
 [UninstallDelete]
 Type: files; Name: "{app}\server\start-relay-hidden.vbs"
@@ -129,7 +131,7 @@ begin
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     Result := 'Could not prepare the existing installation.';
   if ResultCode <> 0 then
-    Result := 'The old new-acad relay is still running. Close AutoCAD and retry.';
+    Result := 'The old Hank relay is still running. Close AutoCAD and retry.';
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -163,7 +165,7 @@ Write-Host "[OK] 生成 installer.iss" -ForegroundColor Green
 & $ISCC $ISS_PATH
 if ($LASTEXITCODE -ne 0) { Write-Host "[FAIL] ISCC 编译失败 (code $LASTEXITCODE)" -ForegroundColor Red; exit $LASTEXITCODE }
 
-$OUT = "$ROOT\new-acad-setup-$ARTIFACT.exe"
+$OUT = "$ROOT\hank-setup-$ARTIFACT.exe"
 if (Test-Path $OUT) {
   $sz = (Get-Item $OUT).Length
   Write-Host "[OK] 安装器: $OUT ($([math]::Round($sz/1MB,1)) MB)" -ForegroundColor Green
@@ -171,11 +173,11 @@ if (Test-Path $OUT) {
   Write-Host "[FAIL] 未找到输出文件 $OUT" -ForegroundColor Red; exit 1
 }
 
-# 2026-09-11: 编完安装器后自动并入同目录 new-acad-v<版本>.zip（异机一步到位；先跑 build-dist.ps1 -Zip）
-$zipPath = "$ROOT\new-acad-$ARTIFACT.zip"
+# 2026-09-11: 编完安装器后自动并入同目录 Hank-v<版本>.zip（异机一步到位；先跑 build-dist.ps1 -Zip）
+$zipPath = "$ROOT\hank-$ARTIFACT.zip"
 if (Test-Path $zipPath) {
   Add-Type -AssemblyName System.IO.Compression.FileSystem
-  $zipEntry = "new-acad-setup-$ARTIFACT.exe"
+  $zipEntry = "hank-setup-$ARTIFACT.exe"
   $za = [System.IO.Compression.ZipFile]::Open($zipPath, 'Update')
   try {
     $old = $za.GetEntry($zipEntry)

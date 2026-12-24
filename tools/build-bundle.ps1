@@ -1,9 +1,9 @@
 ﻿# build-bundle.ps1 - assemble the Autodesk Autoloader .bundle for the store build
 # Layout (matches PluginRuntime.ProjectRoot(): DLL parent's parent == bundle Contents\):
-#   new-acad.bundle\PackageContents.xml
-#   new-acad.bundle\Contents\Windows\   <- plugin DLL (+deps.json, runtimeconfig.json)
-#   new-acad.bundle\Contents\Help\      <- user guide (index.html) + icon
-#   new-acad.bundle\Contents\           <- node.exe, server\, knowledge\, tools\, config.json
+#   Hank.bundle\PackageContents.xml
+#   Hank.bundle\Contents\Windows\   <- plugin DLL (+deps.json, runtimeconfig.json)
+#   Hank.bundle\Contents\Help\      <- user guide (index.html) + icon
+#   Hank.bundle\Contents\           <- node.exe, server\, knowledge\, tools\, config.json
 # Usage: powershell -File build-bundle.ps1 [-Root <release repo>] [-Out <bundle dir>]
 param(
   [string]$Root = "D:\new-acad-release",
@@ -12,7 +12,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $dist = Join-Path $Root 'dist'
 if (-not (Test-Path $dist)) { throw "dist not found: $dist (run build-dist.ps1 first)" }
-$bundle = Join-Path $Out 'new-acad.bundle'
+$bundle = Join-Path $Out 'Hank.bundle'
 # 2026-11-30: the user guide must match the version being packaged.
 # It used to be copied with "Get-ChildItem $dist -Filter *.html | Select -First 1", so a stale
 # dist silently shipped an old manual -- v1.18.1 bundles carried the v1.15.0 guide and nobody
@@ -24,7 +24,7 @@ if (-not $pkgVersion) { throw "cannot read version from $pkgPath" }
 $guide = Get-ChildItem (Join-Path $Root 'dist') -Filter *.html -File | Select-Object -First 1
 if ($guide) {
   $guideText = [System.IO.File]::ReadAllText($guide.FullName)
-  $guideVers = @([regex]::Matches($guideText, 'new-acad-setup-v?([0-9]+\.[0-9]+\.[0-9]+)\.exe') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+  $guideVers = @([regex]::Matches($guideText, 'hank-setup-v?([0-9]+\.[0-9]+\.[0-9]+)\.exe') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
   if ($guideVers.Count -eq 0) { throw ("user guide has no install-package version reference: " + $guide.Name) }
   if (($guideVers -join ',') -ne $pkgVersion) {
     throw ("user guide version mismatch: " + $guide.Name + " says " + ($guideVers -join ',') + " / package.json says " + $pkgVersion + " -- rebuild dist first (build-dist.ps1)")
@@ -55,7 +55,7 @@ Copy-Item (Join-Path $dist 'workflow-guide.md') (Join-Path $contents 'Help') -Fo
 Write-Host "[4/5] Contents\Help <- user guide + icon + readme"
 $manual = Get-ChildItem $dist -Filter *.html -File | Select-Object -First 1
 if ($manual) { Copy-Item $manual.FullName (Join-Path $contents 'Help\index.html') -Force ; Write-Host ("      guide <- " + $manual.Name) }
-else { Write-Host "      WARN: user guide not found, writing a stub" ; '<html><body>new-acad - see https://github.com/Jjo37/new-acad</body></html>' | Set-Content (Join-Path $contents 'Help\index.html') -Encoding UTF8 }
+else { Write-Host "      WARN: user guide not found, writing a stub" ; '<html><body>Hank - see https://github.com/Jjo37/new-acad</body></html>' | Set-Content (Join-Path $contents 'Help\index.html') -Encoding UTF8 }
 $readmeTxt = Join-Path $dist 'README.txt'
 if (Test-Path $readmeTxt) { Copy-Item $readmeTxt (Join-Path $contents 'Help\README.txt') -Force }
 $icon = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools\public-templates\icon.ico'
@@ -98,7 +98,7 @@ Write-Host "[OK] layout sanity checks passed"
 
 # produce the submission artifact (zip of the .bundle folder)
 Write-Host "[6/6] zip"
-$zipPath = Join-Path $Out 'new-acad.bundle.zip'
+$zipPath = Join-Path $Out 'Hank.bundle.zip'
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path $bundle -DestinationPath $zipPath -CompressionLevel Optimal
 Write-Host ("  zip: " + $zipPath + "  " + [math]::Round((Get-Item $zipPath).Length/1MB,1) + " MB")

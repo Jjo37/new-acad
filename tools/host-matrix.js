@@ -23,7 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const SCHEMA_CELL = 'new-acad.host-evidence.v2';
+const SCHEMA_CELL = 'Hank.host-evidence.v2';
 
 function rootOf(dir) { return path.resolve(dir || path.join(__dirname, '..')); }
 
@@ -130,7 +130,7 @@ function normalize(raw, fileName) {
       legacy: false,
     };
   }
-  if (raw.schema === 'new-acad.host-evidence.v1') {
+  if (raw.schema === 'Hank.host-evidence.v1') {
     const checks = Array.isArray(raw.checks) ? raw.checks : [];
     const failed = checks.filter((c) => c && c.ok === false).length;
     // v1 里没有宿主产品串，但文件名是 plain-acad-<version>.json；跑这脚本的机器就是纯 AutoCAD

@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { withApplicationConnection } from "../../utils/ConnectionManager.js";
 import type { DomainToolDefinition } from "../domainRuntime.js";
+import { JobLaunchResponseSchema } from "./sharedSchemas.js";
+
+// 2026-12-24: publishSheetPdf 直接调用也自动进后台 job → 响应可为结果形状，或 { jobId, state } 启动信封。
+const SheetPublishPdfOrJobResponseSchema = z.union([
+  z.object({ outputPath: z.string(), sheetsPublished: z.number(), published: z.boolean() }),
+  JobLaunchResponseSchema,
+]);
 
 const SheetSummarySchema = z.object({
   name: z.string(),
@@ -337,7 +344,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     sheet_publish_pdf: {
       action: "sheet_publish_pdf",
       inputSchema: SheetPublishPdfArgsSchema,
-      responseSchema: z.object({ outputPath: z.string(), sheetsPublished: z.number(), published: z.boolean() }),
+      responseSchema: SheetPublishPdfOrJobResponseSchema,
       capabilities: ["export", "generate"],
       requiresActiveDrawing: true,
       safeForRetry: false,

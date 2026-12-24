@@ -4,7 +4,7 @@
 
 ## 0. 一句话
 
-new-acad = 让 AI 直接操作 AutoCAD / Civil 3D。
+Hank = 让 AI 直接操作 AutoCAD / Civil 3D。
 链路：`面板 → relay :19876 → AI → /tcp 桥 → C3D 插件 :8080`。
 
 ## 1. 环境检测（先做）
@@ -34,7 +34,7 @@ new-acad = 让 AI 直接操作 AutoCAD / Civil 3D。
 
 ## 4. 关键路径
 
-根 `<安装目录>\` · 插件 DLL `plugin\AcBridge-v24\Civil3DMcpPlugin.dll` · relay `server\panel-relay.js`（日志 `server\relay.log`） · 记忆 `server\memory\agent-memory.md` · 选择集缓存 `exchange\_out\_sel.json`。
+根目录 `Hank\` · 插件 DLL `plugin\AcBridge-v24\Civil3DMcpPlugin.dll` · relay `server\panel-relay.js`（日志 `server\relay.log`） · 记忆 `server\memory\agent-memory.md` · 选择集缓存 `exchange\_out\_sel.json`。
 
 ## 5. 深入（去重后各归其位）
 

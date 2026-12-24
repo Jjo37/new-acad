@@ -6,6 +6,10 @@ const JobOperationSchema = z.enum([
   "publish_sheet_pdf",
   "surface_dem_import",
   "bulk_qc_report",
+  // 2026-12-24: 这些重操作直接调用也会自动返回 jobId（不必先 startJob）；列在这里是为了兼容显式 startJob 的老调用方。
+  "batch_read_block_attrs",
+  "batch_export_selection",
+  "surface_volume",
 ]);
 
 const JobStatusArgs = z.object({ action: z.literal("status"), jobId: z.string().min(1) });

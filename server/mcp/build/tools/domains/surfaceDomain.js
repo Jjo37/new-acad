@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { withApplicationConnection } from "../../utils/ConnectionManager.js";
-import { Point2DSchema, Point3DSchema } from "./sharedSchemas.js";
+import { JobLaunchResponseSchema, Point2DSchema, Point3DSchema } from "./sharedSchemas.js";
 const Point2DOr3DSchema = z.union([Point3DSchema, Point2DSchema]);
 const GenericSurfaceResponseSchema = z.object({}).passthrough();
 const SurfaceSummarySchema = z.object({
@@ -58,6 +58,9 @@ const SurfaceVolumeResultSchema = z.object({
         area: z.string(),
     }),
 });
+// 2026-12-24: calculateSurfaceVolume 直接调用也自动进后台 job（不再撞同步超时）——
+//   响应要么是老的结果形状，要么是 { jobId, state } 启动信封（轮询 civil3d_job）。
+const SurfaceVolumeOrJobResponseSchema = z.union([SurfaceVolumeResultSchema, JobLaunchResponseSchema]);
 const SurfaceVolumeResponseSchema = z.object({
     cutVolume: z.number(),
     fillVolume: z.number(),
@@ -544,7 +547,7 @@ export const SURFACE_DOMAIN_DEFINITION = {
         volume_calculate: {
             action: "volume_calculate",
             inputSchema: SurfaceVolumeCalculateArgsSchema,
-            responseSchema: SurfaceVolumeResultSchema,
+            responseSchema: SurfaceVolumeOrJobResponseSchema,
             capabilities: ["query", "analyze"],
             requiresActiveDrawing: true,
             safeForRetry: true,

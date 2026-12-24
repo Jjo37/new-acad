@@ -716,7 +716,7 @@ internal static class FontAudit
       block.Append(MapBlockEnd).Append(Environment.NewLine);
 
       // 第一次改这个文件时留一份备份（只在没有备份时留，避免覆盖用户手改后的版本）
-      var backup = file + ".newacad-backup";
+      var backup = file + ".hank-backup";
       if (!File.Exists(backup))
       {
         try { File.Copy(file, backup, false); lease.Backup = backup; }

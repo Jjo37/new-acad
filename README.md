@@ -1,4 +1,4 @@
-# new-acad
+# Hank
 
 > AutoCAD / Civil 3D 里的**内置 AI 工程助手**：自带大脑、直连 CAD，用户只需要一个自己的模型 Key
 
@@ -8,8 +8,8 @@
 
 [![M8ven Verified](https://m8ven.ai/badge/mcp/jjo37/new-acad?variant=verified)](https://m8ven.ai/mcp/jjo37/new-acad?s=readme)
 
-<a href="https://aiagentsdirectory.com/agent/new-acad" target="_blank" rel="noopener" title="Discover new-acad on AI Agents Directory">
-  <img src="https://aiagentsdirectory.com/featured-badge.svg?v=2024" alt="new-acad - Featured on AI Agents Directory" width="200" height="50" />
+<a href="https://aiagentsdirectory.com/agent/new-acad" target="_blank" rel="noopener" title="Discover Hank on AI Agents Directory">
+  <img src="https://aiagentsdirectory.com/featured-badge.svg?v=2024" alt="Hank - Featured on AI Agents Directory" width="200" height="50" />
 </a>
 
 不是"给 AI 加一堆 CAD 工具"，而是**把一个懂 C3D 工程实践的 Agent 装进 CAD 里**。
@@ -29,7 +29,7 @@
 
 ## 这是什么
 
-new-acad 由三块拼成，各司其职：
+Hank 由三块拼成，各司其职：
 
 | 组件 | 位置 | 干什么 |
 |------|------|--------|
@@ -136,7 +136,7 @@ new-acad 由三块拼成，各司其职：
 
 **卸载**
 
-- 用安装包装的：Windows「应用和功能」里卸载 `new-acad`（或开始菜单「卸载 new-acad」，走 Inno 卸载器）
+- 用安装包装的：Windows「应用和功能」里卸载 `Hank`（或开始菜单「卸载 Hank」，走 Inno 卸载器）
 - 绿色版（自己用 `build-dist.ps1` 构建出来的 zip）：右键 `uninstall.ps1` → 使用 PowerShell 运行（清理自启任务、`Hank.lsp` 自动加载、残留进程）
 
 ---
@@ -173,7 +173,7 @@ powershell -ExecutionPolicy Bypass -File build-installer.ps1   # → 安装包�
 ## 项目结构
 
 ```
-new-acad/
+Hank/
 ├── plugin/
 │   ├── AcBridge-v24/
 │   │   ├── src/            C# 源码（55 个文件，插件+面板）

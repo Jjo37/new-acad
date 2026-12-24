@@ -92,7 +92,7 @@ foreach ($h in $targets) {
   New-ItemProperty -Path $appKey -Name Loader   -Value $dll -PropertyType String -Force | Out-Null
   New-ItemProperty -Path $appKey -Name Managed  -Value 1    -PropertyType DWord  -Force | Out-Null
   New-ItemProperty -Path $appKey -Name LoadCtl  -Value 1    -PropertyType DWord  -Force | Out-Null
-  New-ItemProperty -Path $appKey -Name Desc     -Value 'new-acad Hank palette plugin (Civil3D MCP bridge, runtime-switched)' -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $appKey -Name Desc     -Value 'Hank palette plugin (Civil3D MCP bridge, runtime-switched)' -PropertyType String -Force | Out-Null
   Write-Host ($tag + " Loader -> " + $dll)
 
   # 2. Hank.lsp fallback (same DLL path, LISP side)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# new-acad · pre-push —— 推送前跑更全的门禁 + MCP 单元测试
+# Hank · pre-push —— 推送前跑更全的门禁 + MCP 单元测试
 #
 # 跳过：git push --no-verify
 # 启用：git config core.hooksPath .githooks

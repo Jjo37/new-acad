@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  new-acad 宿主管理 —— 后续加装到本机其他 AutoCAD / Civil 3D 版本，或只卸载某一个版本
+  Hank 宿主管理 —— 后续加装到本机其他 AutoCAD / Civil 3D 版本，或只卸载某一个版本
 .DESCRIPTION
   安装向导只配了当时选中的宿主。之后想加装到别的版本、或者只想从某个版本摘掉插件，
   用这个脚本（不重跑 install.ps1，不动 relay / AI 配置 / 安装目录）。
@@ -20,7 +20,7 @@ param([string]$Add = "", [string]$Remove = "", [switch]$List)
 
 $ErrorActionPreference = "Stop"
 $ROOT = Split-Path -Parent $PSScriptRoot
-$script:NewAcadRoot = $ROOT
+$script:HankRoot = $ROOT
 . (Join-Path $PSScriptRoot "host-wiring.ps1")
 
 $script:PASS = 0; $script:WARN = 0
@@ -29,7 +29,7 @@ function Wn { param($m) $script:WARN++; Write-Host "[WARN] $m" -ForegroundColor 
 
 $isAdmin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
-$script:HostList = @(Get-NewAcadHosts -Root $ROOT)
+$script:HostList = @(Get-HankHosts -Root $ROOT)
 if ($script:HostList.Count -eq 0) {
   Write-Host "未检测到 Autodesk AutoCAD / Civil 3D（注册表 HKLM\SOFTWARE\Autodesk\AutoCAD 下无产品）。" -ForegroundColor Yellow
   exit 1
@@ -77,7 +77,7 @@ if ($List) {
 if ($Add) { Invoke-Add $Add }
 elseif ($Remove) { Invoke-Remove $Remove }
 else {
-  Write-Host "new-acad 宿主管理" -ForegroundColor Cyan
+  Write-Host "Hank 宿主管理" -ForegroundColor Cyan
   Write-Host "  加装 / 单版本卸载只动所选宿主，不碰 relay、AI 配置和安装目录"
   while ($true) {
     Show-Hosts

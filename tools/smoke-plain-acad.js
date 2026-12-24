@@ -180,7 +180,7 @@ if (process.argv.includes('--selftest')) selfTest();
 // Civil 3D 真几何往返：建曲面 -> 加一组"自己知道答案"的点 -> 核对统计 -> 删掉 -> 回读确认。
 // 期望值来自我们喂进去的点（点数 / 最小高程 / 最大高程），不是方法自己报的数。
 async function civilSurfaceRoundTrip() {
-  const name = 'newacad-hostsmoke-' + Date.now().toString(36);
+  const name = 'hank-hostsmoke-' + Date.now().toString(36);
   const GRID = 3;
   const STEP = 10;
   const pts = [];

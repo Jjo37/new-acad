@@ -11,18 +11,18 @@
   逻辑只放一处，才不会出现第二份漂移。
 
   调用方需先定义 Ok / Wn 两个输出函数（install.ps1 带 PASS/FAIL 计数，manage-hosts.ps1 是轻量版）。
-  可选：调用方设 $script:NewAcadRoot = <安装根>；不设则按本文件位置推断（tools/ 的父目录）。
+  可选：调用方设 $script:HankRoot = <安装根>；不设则按本文件位置推断（tools/ 的父目录）。
 #>
 
-function Get-NewAcadRoot {
-  if ($script:NewAcadRoot) { return $script:NewAcadRoot }
+function Get-HankRoot {
+  if ($script:HankRoot) { return $script:HankRoot }
   return (Split-Path $PSScriptRoot -Parent)   # tools/ 的父目录 = 安装根
 }
 
 # 本机所有 Autodesk 宿主（AutoCAD + Civil 3D），Civil 3D 优先、年份降序
-function Get-NewAcadHosts {
+function Get-HankHosts {
   param([string]$Root = "")
-  if (-not $Root) { $Root = Get-NewAcadRoot }
+  if (-not $Root) { $Root = Get-HankRoot }
   $probe = $null
   try { $probe = & (Join-Path $Root 'tools\find-civil3d.ps1') | ConvertFrom-Json } catch { return @() }
   if (-not $probe) { return @() }
@@ -35,13 +35,13 @@ function Get-NewAcadHosts {
 function Get-HostSegmentName([object]$h) {
   $series = 25
   if ($h.rName -match '^R(\d+)\.') { $series = [int]$matches[1] }
-  $net10 = Join-Path (Get-NewAcadRoot) 'plugin\AcBridge-v24\net10\Civil3DMcpPlugin.dll'
+  $net10 = Join-Path (Get-HankRoot) 'plugin\AcBridge-v24\net10\Civil3DMcpPlugin.dll'
   if ($series -ge 26 -and (Test-Path $net10)) { return 'net10' }
   return 'net8'
 }
 
 function Get-HostPluginDll([object]$h) {
-  $pluginRoot = Join-Path (Get-NewAcadRoot) 'plugin\AcBridge-v24'
+  $pluginRoot = Join-Path (Get-HankRoot) 'plugin\AcBridge-v24'
   if ((Get-HostSegmentName $h) -eq 'net10') { return (Join-Path $pluginRoot 'net10\Civil3DMcpPlugin.dll') }
   return (Join-Path $pluginRoot 'Civil3DMcpPlugin.dll')
 }
@@ -74,7 +74,7 @@ function Get-HostWiringStatus([object]$h) {
 
 # 给单个宿主接线：Hank.lsp + acad.lsp + Applications 注册表 + STARTUP=0 + TRUSTEDPATHS
 function Install-HostAutoload([object]$h) {
-  $pluginRoot = Join-Path (Get-NewAcadRoot) 'plugin\AcBridge-v24'
+  $pluginRoot = Join-Path (Get-HankRoot) 'plugin\AcBridge-v24'
   $hostDll = Get-HostPluginDll $h
   $segName = Get-HostSegmentName $h
   $tag = "[$($h.productName) / $($h.rName)]"
@@ -160,7 +160,7 @@ function Install-HostAutoload([object]$h) {
     New-ItemProperty -Path $appKey -Name "Loader" -Value $hostDll -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $appKey -Name "Managed" -Value 1 -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $appKey -Name "LoadCtl" -Value 1 -PropertyType DWord -Force | Out-Null
-    New-ItemProperty -Path $appKey -Name "Desc" -Value "new-acad Hank palette plugin (Civil3D MCP bridge)" -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $appKey -Name "Desc" -Value "Hank palette plugin (Civil3D MCP bridge)" -PropertyType String -Force | Out-Null
     Ok "$tag Applications 自动加载: $appKey"
   } catch { Wn "$tag Applications 自动加载注册失败: $_" }
 

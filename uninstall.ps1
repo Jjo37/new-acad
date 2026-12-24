@@ -1,8 +1,8 @@
-﻿# uninstall.ps1 — new-acad 发布版卸载脚本
+﻿# uninstall.ps1 — Hank 发布版卸载脚本
 # 用法: 右键"使用 PowerShell 运行"，或 powershell -ExecutionPolicy Bypass -File uninstall.ps1
 <#
 .SYNOPSIS
-  卸载 new-acad：移除自动加载(Hank.lsp/acad.lsp)、开机自启、relay/MCP 进程
+  卸载 Hank：移除自动加载(Hank.lsp/acad.lsp)、开机自启、relay/MCP 进程
 .DESCRIPTION
   清理内容:
     1. C3D Support 目录的 Hank.lsp / acad.lsp（含备份恢复）
@@ -18,7 +18,7 @@ $ErrorActionPreference = "Stop"
 $ROOT = $PSScriptRoot
 if (-not $ROOT) { $ROOT = Split-Path -Parent $MyInvocation.MyCommand.Path }
 
-Write-Host "`n===== new-acad 卸载 =====`n" -ForegroundColor Cyan
+Write-Host "`n===== Hank 卸载 =====`n" -ForegroundColor Cyan
 
 # ---------- 1. 移除 C3D Support 自动加载 ----------
 Write-Host "--- 1/6 移除 C3D 自动加载 ---" -ForegroundColor Yellow
@@ -33,9 +33,9 @@ Get-ChildItem "$env:APPDATA\Autodesk" -Recurse -Filter "Hank.lsp" -ErrorAction S
   } catch { Write-Host "  移除失败: $($_.FullName): $_" -ForegroundColor Yellow }
 }
 Get-ChildItem "$env:APPDATA\Autodesk" -Recurse -Filter "acad.lsp" -ErrorAction SilentlyContinue | ForEach-Object {
-  # 只处理含 new-acad 注入的 acad.lsp（备份后移除；若原本就有内容则恢复备份）
+  # 只处理含 Hank 注入的 acad.lsp（备份后移除；若原本就有内容则恢复备份）
   $content = Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue
-  if ($content -match "new-acad|HankPalette|Hank\.lsp") {
+  if ($content -match "Hank|HankPalette|Hank\.lsp") {
     try {
       Copy-Item $_.FullName "$($_.FullName).bak" -Force -ErrorAction SilentlyContinue
       Remove-Item $_.FullName -Force
@@ -43,7 +43,7 @@ Get-ChildItem "$env:APPDATA\Autodesk" -Recurse -Filter "acad.lsp" -ErrorAction S
       $removed++
     } catch { Write-Host "  移除失败: $($_.FullName): $_" -ForegroundColor Yellow }
   } else {
-    Write-Host "  跳过（非 new-acad 注入）: $($_.FullName)" -ForegroundColor Gray
+    Write-Host "  跳过（非 Hank 注入）: $($_.FullName)" -ForegroundColor Gray
   }
 }
 if ($removed -eq 0) { Write-Host "  未发现自动加载文件（可能已卸载）" -ForegroundColor Gray }
@@ -70,7 +70,7 @@ if (Test-Path $vbs) { Remove-Item $vbs -Force; Write-Host "  已移除: start-re
 Write-Host "`n--- 3/6 停止 relay/MCP 进程 ---" -ForegroundColor Yellow
 # 清理 relay/MCP 进程 + 承载宿主（powershell -NoExit 也可能占着安装目录句柄）
 $procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-  Where-Object { $_.Name -in @('node.exe','powershell.exe') -and $_.CommandLine -match 'new-acad|panel-relay|sacred-mcp' }
+  Where-Object { $_.Name -in @('node.exe','powershell.exe') -and $_.CommandLine -match 'Hank|panel-relay|sacred-mcp' }
 if ($procs) {
   $procs | ForEach-Object {
     Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue

@@ -341,7 +341,7 @@ public static class PluginRuntime
                           || text.IndexOf(asmSlash, StringComparison.OrdinalIgnoreCase) >= 0;
             if (!pointsToUs)
             {
-              return "Detected a legacy new-acad install: " + p + " auto-loads another copy of the plugin at CAD startup, which can conflict with this one. Please uninstall the old version (remove Hank.lsp/acad.lsp from the CAD support path or delete the old install folder) and restart CAD.";
+              return "Detected a legacy Hank install: " + p + " auto-loads another copy of the plugin at CAD startup, which can conflict with this one. Please uninstall the old version (remove Hank.lsp/acad.lsp from the CAD support path or delete the old install folder) and restart CAD.";
             }
           }
         }

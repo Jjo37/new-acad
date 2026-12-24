@@ -38,7 +38,7 @@ function req(method, path) {
   return new Promise((resolve, reject) => {
     const r = https.request({
       host: 'api.github.com', path: path + (path.includes('?') ? '&' : '?') + 'cb=' + Math.random().toString(36).slice(2), method,
-      headers: { 'User-Agent': 'new-acad-guard', 'Accept': 'application/vnd.github+json', ...(TOK ? { 'Authorization': 'Bearer ' + TOK } : {}) },
+      headers: { 'User-Agent': 'Hank-guard', 'Accept': 'application/vnd.github+json', ...(TOK ? { 'Authorization': 'Bearer ' + TOK } : {}) },
     }, (res) => { let raw = ''; res.on('data', c => raw += c); res.on('end', () => resolve({ status: res.statusCode, raw })); });
     r.on('error', reject); r.end();
   });

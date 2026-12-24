@@ -8,7 +8,7 @@
   3. 可选: Compress-Archive 压缩成 zip
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File build-dist.ps1          # 只生成 dist/
-  powershell -ExecutionPolicy Bypass -File build-dist.ps1 -Zip      # 生成 dist/ + new-acad-v<版本>.zip
+  powershell -ExecutionPolicy Bypass -File build-dist.ps1 -Zip      # 生成 dist/ + Hank-v<版本>.zip
 .NOTES
   部署流程: 解压 → 双击 install.ps1（右键"使用 PowerShell 运行"）→ 开 C3D
   打包内容遵循 knowledge/deployment-package.md
@@ -28,7 +28,7 @@ $DIST = "$ROOT\dist"
 $SUFFIX = if ($ArtifactSuffix) { "-" + $ArtifactSuffix } else { "" }
 $ARTIFACT = "v$VERSION$SUFFIX"
 
-Write-Host "===== new-acad 打包 $ARTIFACT ====="
+Write-Host "===== Hank 打包 $ARTIFACT ====="
 
 # ---------- 0. 检查必需文件 ----------
 $need = @(
@@ -176,7 +176,7 @@ Copy-Item "$ROOT\server\relay-launcher.js" "$DIST\server\" -Force
 Copy-Item "$ROOT\server\memory" "$DIST\server\memory" -Recurse -Force  # 2026-08-07: 长期记忆初始骨架
 # 2026-09-28: 分发版必须用**中性**记忆骨架（dev 副本里含开发者个人偏好，会误导用户的 AI）
 $memSkeleton = @'
-# new-acad LLM Agent 长期记忆
+# Hank LLM Agent 长期记忆
 
 <!-- 准入原则（最高优先）：只存"规则类 / 用户习惯 / 工具方法"。
      具体任务数据、图纸内容、一次性上下文（算量结果 / 选中集 / 某张图的处理）禁止写入——会污染记忆。
@@ -312,11 +312,11 @@ Write-Host "[OK] node.exe 已复制 ($([math]::Round((Get-Item $DIST\node.exe).L
 
 # ---------- 4. 使用说明 ----------
 $readme = @"
-new-acad v$VERSION — Civil 3D AI assistant（portable / 绿色版）
+Hank v$VERSION — Civil 3D AI assistant（portable / 绿色版）
 ==============================================================
 
 【中文】
-1) 解压本包到任意目录（建议路径不含中文，如 D:\new-acad）
+1) 解压本包到任意目录（建议路径不含中文，如 D:\Hank）
 2) 双击 install.bat（推荐，自动绕过执行策略）；或右键 install.ps1 →「使用 PowerShell 运行」
 3) 看到「结果: N/通过 0/失败 0/警告」即安装成功
 4) 打开 Civil 3D → 插件自动加载 → 命令行输入 HANK_SHOW 调出面板
@@ -326,7 +326,7 @@ new-acad v$VERSION — Civil 3D AI assistant（portable / 绿色版）
 详细说明：打开 使用手册.html（中英双语，右上角切换）
 
 【English】
-1) Unzip anywhere (avoid non-ASCII paths, e.g. D:\new-acad)
+1) Unzip anywhere (avoid non-ASCII paths, e.g. D:\Hank)
 2) Double-click install.bat (recommended) or right-click install.ps1 -> "Run with PowerShell"
 3) "N passed / 0 failed / 0 warnings" means success
 4) Open Civil 3D -> the plugin loads itself -> type HANK_SHOW to bring up the palette
@@ -363,10 +363,10 @@ Set-Content "$DIST\server\start-relay.bat" "@echo off`r`ncd /d %~dp0..`r`nnode.e
 Set-Content "$DIST\server\start-mcp.bat" "@echo off`r`ncd /d %~dp0..`r`nnode.exe server\sacred-mcp.js`r`npause" -Encoding ASCII
 # install.bat: 一键安装入口，绕过 PowerShell 执行策略（P1-6）
 # title 用英文（bat 中文需 GBK 编码，非中文系统会乱码，英文最稳）
-Set-Content "$DIST\install.bat" "@echo off`r`ntitle new-acad $VERSION installer`r`ncd /d %~dp0`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`"`r`necho.`r`npause" -Encoding ASCII
+Set-Content "$DIST\install.bat" "@echo off`r`ntitle Hank $VERSION installer`r`ncd /d %~dp0`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`"`r`necho.`r`npause" -Encoding ASCII
 # 2026-08-13: uninstall.bat 一键卸载入口（对称 install.bat）
 # 末尾延迟自删: ps1 删目录被本 bat 占用时, cmd 释放句柄后自动 rd（卸载窗口需用户关闭）
-Set-Content "$DIST\uninstall.bat" "@echo off`r`ntitle new-acad $VERSION uninstaller`r`ncd /d %~dp0`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0uninstall.ps1`"`r`necho.`r`npause" -Encoding ASCII
+Set-Content "$DIST\uninstall.bat" "@echo off`r`ntitle Hank $VERSION uninstaller`r`ncd /d %~dp0`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0uninstall.ps1`"`r`necho.`r`npause" -Encoding ASCII
 Write-Host "[OK] 启动脚本 + install.bat/uninstall.bat 已生成"
 
 # ---------- 6. 大小统计 ----------
@@ -375,7 +375,7 @@ Write-Host "[OK] dist/ 总大小: $([math]::Round($total/1MB,1)) MB" -Foreground
 
 # ---------- 7. 压缩 ----------
 if ($Zip) {
-  $zipPath = "$ROOT\new-acad-$ARTIFACT.zip"
+  $zipPath = "$ROOT\hank-$ARTIFACT.zip"
   if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
   Compress-Archive -Path "$DIST\*" -DestinationPath $zipPath -CompressionLevel Optimal
   $zipSize = (Get-Item $zipPath).Length

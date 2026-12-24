@@ -1,4 +1,4 @@
-// new-acad 真机回归套件 —— 需要在开着的 Civil 3D 上跑（插件在线 :8080）
+// Hank 真机回归套件 —— 需要在开着的 Civil 3D 上跑（插件在线 :8080）
 // 用法: node tools/live-regression.js          # 全量
 //       node tools/live-regression.js --readonly   # 只跑只读扫描（不动图纸）
 //
@@ -36,7 +36,7 @@ async function core(name, fn) {
 }
 
 async function main() {
-  console.log('\n=== new-acad 真机回归 ===  port :' + BRIDGE_PORT + (READONLY ? '  [readonly]' : ''));
+  console.log('\n=== Hank 真机回归 ===  port :' + BRIDGE_PORT + (READONLY ? '  [readonly]' : ''));
   const h = await tcp('getCivil3DHealth', {}, 8000);
   if (!h.ok || !h.result || h.result.connected === false) {
     console.log('  ✗ 插件不在线（:' + BRIDGE_PORT + '）—— 请开 Civil 3D 并 NETLOAD 插件后重试。');

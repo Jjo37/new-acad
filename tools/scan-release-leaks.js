@@ -20,7 +20,7 @@ const skipDirs = new Set(['.git', 'node_modules']);
 
 const rules = [
   { name: '本机用户路径', re: /C:\\+Users\\+(?!Public|Default)[A-Za-z0-9_.-]+/i, severity: 'high' },
-  { name: '开发者 dev 路径', re: /D:\\+new-acad/i, severity: 'low', skipWhen: (f) => ignoreBuild && /(build-|install\.ps1|clean-runtime|port-|sync-dev-release|publish-)/i.test(f) },
+  { name: '开发者 dev 路径', re: /D:\\+Hank/i, severity: 'low', skipWhen: (f) => ignoreBuild && /(build-|install\.ps1|clean-runtime|port-|sync-dev-release|publish-)/i.test(f) },
   { name: '疑似 API Key (sk-)', re: /\bsk-[A-Za-z0-9_\-]{16,}/, severity: 'high' },
   { name: '疑似 GitHub token', re: /\b(ghp_|github_pat_)[A-Za-z0-9_]{20,}/, severity: 'high' },
   { name: '明文 Bearer 长串', re: /Bearer\s+[A-Za-z0-9_\-.]{30,}/, severity: 'high' },

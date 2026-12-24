@@ -471,7 +471,7 @@ function toMarkdown(r) {
     L.push('```');
   }
   L.push('');
-  L.push('> 本文件由 new-acad 生成，仅含调用摘要与参数骨架（不含结果数据）。');
+  L.push('> 本文件由 Hank 生成，仅含调用摘要与参数骨架（不含结果数据）。');
   return L.join('\n') + '\n';
 }
 
@@ -480,7 +480,7 @@ function exportOne(project, taskId, opts) {
   if (!r) return { ok: false, error: 'not found' };
   const format = (opts && opts.format) || 'both';
   const outPath = (opts && opts.path) || '';
-  const base = outPath || path.join(require('os').homedir(), 'Desktop', 'new-acad-workflow-' + taskId);
+  const base = outPath || path.join(require('os').homedir(), 'Desktop', 'Hank-workflow-' + taskId);
   const written = [];
   try {
     if (format === 'json' || format === 'both') {

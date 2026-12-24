@@ -25,6 +25,10 @@ public sealed class PluginEntry : IExtensionApplication
     {
       PluginRuntime.StartServer();
 
+      // 2026-12-21 (Marketplace review): a ribbon button is required, with F1 help on hover.
+      // HankRibbon creates the "Hank" tab once the ribbon host exists (idle hook, idempotent).
+      HankRibbon.Install();
+
       // 2026-10-28 (P2.6 S6): 换图/关图的唯一处置点（清撤回日志 + 丢跨图选择集快照）
       DocumentLifecycle.Start();
 
@@ -158,6 +162,9 @@ public sealed class PluginEntry : IExtensionApplication
       try { HankPalette.StopForUnload(); } catch {
         /* by design: unload teardown is best-effort */
       }
+      try { HankRibbon.Uninstall(); } catch {
+        /* by design: unload teardown is best-effort */
+      }
 
       PluginLog.Info("PluginEntry", "Civil3D MCP plugin terminated cleanly.");
     }
@@ -179,6 +186,18 @@ public sealed class PluginEntry : IExtensionApplication
   {
     PluginRuntime.StopServer();
     WriteMessage("Civil3D MCP listener stopped.");
+  }
+
+  /// <summary>
+  /// 2026-12-21: read-only ribbon state for verification (tab / button / tooltip / F1 help source).
+  /// Evidence is data, not a screenshot: the reviewer's F1 requirement is checked from this string.
+  /// </summary>
+  [CommandMethod("HANK_RIBBON_STATUS")]
+  public void RibbonStatusCommand()
+  {
+    var state = HankRibbon.Describe();
+    WriteMessage(state);
+    PluginLog.Info("Ribbon", "status: " + state);
   }
 
   [CommandMethod("C3DMCPSTATUS")]

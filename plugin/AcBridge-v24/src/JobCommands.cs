@@ -19,6 +19,24 @@ public static class JobCommands
       ["surface_volume"] = "calculateSurfaceVolume",
     };
 
+  // 2026-12-24: 重操作「直接调用」也自动进后台 job（Discussion #15 承诺项）——以前只有显式
+  //   startJob(operation=…) 才异步，直接调用走同步通道撞 25s 超时。method → operation 反查表。
+  private static readonly IReadOnlyDictionary<string, string> AutoJobMethods =
+    LongRunningOperations.ToDictionary(pair => pair.Value, pair => pair.Key, StringComparer.OrdinalIgnoreCase);
+
+  public static bool IsAutoJobMethod(string method) => AutoJobMethods.TryGetValue(method, out _);
+
+  // internal（不是 public）：listMethods 反射广告的是 public static Task<object?> *Async，这个是内部入口，不该出现在方法清单里。
+  internal static Task<object?> StartJobForMethodAsync(string method, JsonObject? parameters)
+  {
+    if (!AutoJobMethods.TryGetValue(method, out var operation))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{method}' is not an auto-job method.");
+    }
+    var operationParameters = parameters?.DeepClone() as JsonObject ?? new JsonObject();
+    return StartJobCoreAsync(operation, method, operationParameters);
+  }
+
   public static Task<object?> StartJobAsync(JsonObject? parameters)
   {
     var operation = PluginRuntime.GetRequiredString(parameters, "operation");
@@ -31,6 +49,11 @@ public static class JobCommands
 
     var operationParameters = parameters?["parameters"] as JsonObject;
     operationParameters = operationParameters?.DeepClone() as JsonObject ?? new JsonObject();
+    return StartJobCoreAsync(operation, pluginMethod, operationParameters);
+  }
+
+  private static Task<object?> StartJobCoreAsync(string operation, string pluginMethod, JsonObject operationParameters)
+  {
     var requestId = PluginRuntime.GetCurrentRequestId();
     var job = JobRegistry.Create(
       $"Queued {operation}",

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  clean-runtime.ps1 — 清理 new-acad 运行产生的临时文件
+  clean-runtime.ps1 — 清理 Hank 运行产生的临时文件
 .DESCRIPTION
   默认清理：选择集缓存(exchange\_out)、relay 日志（含守护日志）、跨图选择集缓存、AI 坐标记忆
   -All      ：连同导出/导入文件一起清（exchange\export、exchange\import 报告文件）
@@ -15,7 +15,7 @@ param([switch]$All)
 
 $ErrorActionPreference = "Stop"
 $ROOT = $PSScriptRoot
-if (-not $ROOT) { $ROOT = "D:\new-acad" }
+if (-not $ROOT) { $ROOT = "C:\Program Files\Hank" }
 if ((Split-Path $ROOT -Leaf) -eq "tools") { $ROOT = Split-Path $ROOT -Parent }
 
 . (Join-Path $PSScriptRoot "locale.ps1")

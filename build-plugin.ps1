@@ -27,7 +27,7 @@ if (-not $ROOT) { $ROOT = "D:\new-acad" }
 $srcDir = "$ROOT\plugin\AcBridge-v24\src"
 $refsDir = "$ROOT\plugin\AcBridge-v24\C_References"
 
-Write-Host "===== new-acad 插件编译 (P2 自动版本适配) ====="
+Write-Host "===== Hank 插件编译 (P2 自动版本适配) ====="
 
 # ---------- 1. 检测 C3D ----------
 $c3d = & "$ROOT\tools\find-civil3d.ps1" | ConvertFrom-Json
@@ -131,7 +131,7 @@ try {
     ForEach-Object { Copy-Item $_.FullName "..\" -Force }
   if (Test-Path "bin\Release\net8.0-windows\runtimes") { Copy-Item "bin\Release\net8.0-windows\runtimes" "..\" -Recurse -Force }
   # 2026-09-22: 同步到 Autoloader bundle —— C3D 实际 NETLOAD 的是这份（漏了会出现"新方法不生效"）
-  $bundleWin = Join-Path $env:APPDATA "Autodesk\ApplicationPlugins\new-acad.bundle\Contents\Windows"
+  $bundleWin = Join-Path $env:APPDATA "Autodesk\ApplicationPlugins\Hank.bundle\Contents\Windows"
   if (Test-Path $bundleWin) {
     $bTarget = Join-Path $bundleWin "Civil3DMcpPlugin.dll"
     try {

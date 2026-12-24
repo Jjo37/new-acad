@@ -10,8 +10,8 @@
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File publish-release.ps1 -Repo Jjo37/new-acad -Tag v1.3.4 `
-#       -Name "new-acad v1.3.4" -NotesFile .\release-notes.md `
-#       -Assets D:\new-acad-release\new-acad-setup-v1.3.4.exe, D:\new-acad-release\new-acad-v1.3.4.zip
+#       -Name "Hank v1.3.4" -NotesFile .\release-notes.md `
+#       -Assets D:\new-acad-release\hank-setup-v1.3.4.exe, D:\new-acad-release\hank-v1.3.4.zip
 param(
   [Parameter(Mandatory = $true)][string]$Repo,
   [Parameter(Mandatory = $true)][string]$Tag,

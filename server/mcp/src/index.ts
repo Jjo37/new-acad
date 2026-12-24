@@ -8,7 +8,7 @@ import { APP_VERSION } from "./version.js";
 const log = createLogger("MCP");
 
 const server = new McpServer({
-  name: "civil3d-mcp",
+  name: "hank",
   version: APP_VERSION,
 });
 

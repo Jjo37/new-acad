@@ -130,9 +130,23 @@ try {
   git config user.email $uemail
   git add -A
   $files = (git diff --cached --name-only | Measure-Object).Count
-  git commit -q -m "release: new-acad $Tag public snapshot (MIT)"
+  git commit -q -m "release: Hank $Tag public snapshot (MIT)"
   if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
   git tag -f $Tag | Out-Null
+  # 2026-12-20: branch protection blocks force pushes on main (ruleset). If the remote main
+  # exists, re-parent this snapshot commit onto it (same tree) so the push is a fast-forward.
+  # Safe when offline: the fetch fails, $prev stays empty and we keep the orphan commit.
+  $prev = ""
+  try { git fetch origin main 2>$null; $prev = (git rev-parse FETCH_HEAD 2>$null) } catch { }
+  if ($prev) {
+    $tree = (git rev-parse "HEAD^{tree}")
+    $nc = (git commit-tree $tree -p $prev -m "release: Hank $Tag public snapshot (MIT)")
+    if ($nc) {
+      git update-ref refs/heads/main $nc
+      git tag -f $Tag $nc | Out-Null
+      Write-Host "      parented on remote main $prev -> $nc (fast-forward push)"
+    }
+  }
   Write-Host "      committed $files files"
 } finally { Pop-Location }
 Write-Host "ready: $Out"

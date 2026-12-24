@@ -1,5 +1,5 @@
 {
-  "name": "civil3d-mcp",
+  "name": "hank-mcp",
   "version": "1.2.1",
   "description": "MCP server for interacting with Autodesk Civil 3D.",
   "main": "build/index.js",
@@ -8,7 +8,7 @@
     "node": ">=22.19.0"
   },
   "bin": {
-    "civil3d-mcp": "./build/index.js"
+    "hank-mcp": "./build/index.js"
   },
   "scripts": {
     "clean": "rimraf build",

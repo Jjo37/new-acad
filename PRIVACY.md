@@ -1,8 +1,8 @@
-# Privacy Policy — new-acad
+# Privacy Policy — Hank
 
-**Version:** v1.0 (2026-09-14) · **Applies to:** **new-acad** (an add-in for Autodesk AutoCAD / Civil 3D, including its palette and local MCP server)
+**Version:** v1.0 (2026-09-14) · **Applies to:** **Hank** (an add-in for Autodesk AutoCAD / Civil 3D, including its palette and local MCP server)
 
-**new-acad** is a local desktop add-in. This policy explains what data the software processes, where it goes, and how you can delete it.
+**Hank** is a local desktop add-in. This policy explains what data the software processes, where it goes, and how you can delete it.
 
 ---
 
@@ -54,7 +54,7 @@ The assistant can read files and drawing data you point it to, and sends that co
 
 ## 中文（要点）
 
-**new-acad** 是本地桌面插件（AutoCAD / Civil 3D），本政策说明它处理哪些数据、数据去哪里、你怎么删。
+**Hank** 是本地桌面插件（AutoCAD / Civil 3D），本政策说明它处理哪些数据、数据去哪里、你怎么删。
 
 1. **本软件不向我们收集任何数据**：无遥测、无统计、无崩溃上报、无需注册账号；不会向任何我方服务器发送内容。API Key / 服务商 / 模型等设置存在本机 `config.json`；日志在 `plugin.log` 与 `server\*.log`；对话与缓存在 `exchange\`；长期记忆在 `server\memory\agent-memory.md`。
 2. **会发给第三方的情形**：AI 要工作，必须把你**自己配置的模型服务商**所需的上下文发出去 —— 包括你的指令、选中图元信息、你让它读取的本地文件内容、操作结果。**数据从你本机直连该服务商，不经过我方任何服务器**，处理方式受该服务商隐私政策约束；请只使用你信任的服务商。

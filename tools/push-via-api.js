@@ -48,7 +48,7 @@ function api(method, path, body) {
     const req = https.request({
       host: 'api.github.com', path, method,
       headers: Object.assign({
-        'User-Agent': 'new-acad-push-api', 'Accept': 'application/vnd.github+json', 'Authorization': 'Bearer ' + TOK,
+        'User-Agent': 'Hank-push-api', 'Accept': 'application/vnd.github+json', 'Authorization': 'Bearer ' + TOK,
       }, data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}),
     }, res => {
       let raw = ''; res.on('data', c => raw += c);

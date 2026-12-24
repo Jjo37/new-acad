@@ -6,6 +6,34 @@ $ErrorActionPreference = "SilentlyContinue"
 
 if ([string]::IsNullOrWhiteSpace($Root)) { exit 0 }
 $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd('\')
+# 2026-12-21 (product rename new-acad -> Hank): the install root moved, but every user
+# artifact lives INSIDE the old root (config.json with the API key, exchange\ projects,
+# server\memory AI memory, user-knowledge\). Copy them over before [Files] runs, so an
+# upgrade does not look like a fresh install. Copy only: the old folder and its own
+# uninstaller stay untouched until the user removes them.
+$legacyRoot = Join-Path (Split-Path -Parent $rootFull) 'new-acad'
+if (($legacyRoot -ne $rootFull) -and (Test-Path -LiteralPath $legacyRoot)) {
+  $migrate = @('config.json', 'user-knowledge', 'exchange', 'server\memory\agent-memory.md', 'server\memory\knowledge.md')
+  foreach ($rel in $migrate) {
+    $src = Join-Path $legacyRoot $rel
+    if (-not (Test-Path -LiteralPath $src)) { continue }
+    $dst = Join-Path $rootFull $rel
+    if (Test-Path -LiteralPath $dst) { continue }   # never overwrite what the new root already has
+    try {
+      if ((Get-Item -LiteralPath $src).PSIsContainer) {
+        New-Item -ItemType Directory -Force -Path $dst | Out-Null
+        Copy-Item -Path (Join-Path $src '*') -Destination $dst -Recurse -Force -ErrorAction Stop
+      } else {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+        Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop
+      }
+      Write-Host ("migrated user data from the previous install: " + $rel)
+    } catch {
+      Write-Host ("user data migration failed for " + $rel + ": " + $_.Exception.Message)
+    }
+  }
+}
+
 if (-not (Test-Path -LiteralPath $rootFull)) { exit 0 }
 $exePrefix = $rootFull + '\'
 
@@ -26,7 +54,7 @@ foreach ($base in $pluginRoots) {
   if (-not (Test-Path -LiteralPath $base)) { continue }
   foreach ($dir in @(Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue)) {
     $name = $dir.Name
-    if ($name -notmatch '^new-acad.*\.bundle') { continue }
+    if ($name -notmatch '^(new-acad|Hank).*\.bundle') { continue }   # legacy + current bundle folder names
     $b = $dir.FullName
     # Never touch the bundle this install lives in (defensive; normal installs use {app}).
     if ($rootFull.StartsWith($b, [StringComparison]::OrdinalIgnoreCase)) { continue }

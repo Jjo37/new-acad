@@ -1,16 +1,16 @@
-﻿# port-config.ps1 — new-acad 端口配置向导（双击 port-config.bat 或右键"使用 PowerShell 运行"）
+﻿# port-config.ps1 — Hank 端口配置向导（双击 port-config.bat 或右键"使用 PowerShell 运行"）
 # 改 config.json 的 bridgePort/relayPort/mcpPort —— 插件/relay 都读这个文件，改一处全对齐
 # 改完必须重启 C3D（插件启动时绑定端口）+ 重启 relay 才生效
 # 2026-09-21: 输出双语（跟随 config.json 的 locale，auto=系统语言），见 tools\locale.ps1
 $ErrorActionPreference = "Stop"
-$ROOT = if ($PSScriptRoot) { Split-Path $PSScriptRoot -Parent } else { "D:\new-acad" }
+$ROOT = if ($PSScriptRoot) { Split-Path $PSScriptRoot -Parent } else { "C:\Program Files\Hank" }
 $CONFIG = "$ROOT\config.json"
 
 . (Join-Path $PSScriptRoot "locale.ps1")
 Initialize-NaLocale $ROOT | Out-Null
 
 Write-Host ""
-Write-Host (T "===== new-acad 端口配置向导 =====" "===== new-acad Port Configuration Wizard =====") -ForegroundColor Cyan
+Write-Host (T "===== Hank 端口配置向导 =====" "===== Hank Port Configuration Wizard =====") -ForegroundColor Cyan
 Write-Host ((T "配置文件: {0}" "Config file: {0}") -f $CONFIG) -ForegroundColor Gray
 Write-Host (T "说明: 插件 / Relay / MCP 都从 config.json 读端口，改这里一处即可。" "Note: Plugin / Relay / MCP all read their ports from config.json; change them here in one place.") -ForegroundColor Gray
 Write-Host (T "      改完必须【重启 C3D + 重启 relay】才生效。" "      You must [restart C3D + restart relay] for the change to take effect.") -ForegroundColor Gray

@@ -50,7 +50,7 @@ const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || tokenFromGitCr
 if (!token) { console.error('no GitHub token (env GH_TOKEN or git credential)'); process.exit(2); }
 
 const headers = {
-  'User-Agent': 'new-acad-set-release-body',
+  'User-Agent': 'Hank-set-release-body',
   Accept: 'application/vnd.github+json',
   'X-GitHub-Api-Version': '2022-11-28',
   Authorization: 'Bearer ' + token,

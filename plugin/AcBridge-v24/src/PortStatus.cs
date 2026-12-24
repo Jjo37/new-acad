@@ -336,7 +336,7 @@ internal sealed class PortStatusForm : Form
     {
         ReloadConfig();   // 2026-11-05: 复制的报告也要是当下的 config，不是对话框打开那一刻的
         var sb = new StringBuilder();
-        sb.AppendLine(Loc.T("new-acad 端口诊断 ", "new-acad port diagnosis ") + PluginTime.LocalDisplay(DateTime.UtcNow));
+        sb.AppendLine(Loc.T("Hank 端口诊断 ", "Hank port diagnosis ") + PluginTime.LocalDisplay(DateTime.UtcNow));
         var list = PortProbe.Probe(_bridge, _relay, _mcp, _gateway);
         foreach (var p in list)
         {

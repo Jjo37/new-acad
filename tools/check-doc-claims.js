@@ -129,8 +129,8 @@ const METHODS_ONLY = process.argv.includes('--methods-only');
 // commands for a whole release, and nothing checked it (2026-10-24).
 const VERSION_DOCS = ['README.md', 'README_EN.md', 'tools/public-templates/README.md', 'tools/public-templates/README_EN.md', '\u4f7f\u7528\u624b\u518c.html', 'ROADMAP.md'];
 const VERSION_RES = [
-  /new-acad-setup-v(\d+\.\d+\.\d+)\.exe/g,
-  /new-acad-v(\d+\.\d+\.\d+)\.zip/g,
+  /hank-setup-v(\d+\.\d+\.\d+)\.exe/g,
+  /Hank-v(\d+\.\d+\.\d+)\.zip/g,
   /(?:\u5bf9\u5e94\u7248\u672c|for version)\s*v?(\d+\.\d+\.\d+)/gi,
   // 2026-11-02: ROADMAP \u5934\u90e8\u300c\u5f53\u524d\u7248\u672c\uff1a`v1.12.0`\u300d\u4e5f\u662f\u5bf9\u7528\u6237/\u540c\u4e8b\u7684\u58f0\u660e\uff0c\u4e00\u6837\u8981\u7ba1\u3002
   /\u5f53\u524d\u7248\u672c\**\uff1a`v?(\d+\.\d+\.\d+)`/g,

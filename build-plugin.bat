@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0.."
-echo === new-acad 编译 ===
+echo === Hank 编译 ===
 echo.
 cd plugin\AcBridge-v24\src
 echo 清理旧编译...

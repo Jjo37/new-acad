@@ -400,14 +400,59 @@ public static partial class HankPalette
         catch { /* best-effort UI timer setup */ }
     }
 
+    // 2026-12-21 (hi-DPI): device scale factor (1.0 at 96 dpi, 1.5 on a 150% display).
+    private static float UiScale()
+    {
+        try
+        {
+            using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero))
+            {
+                var dpi = g.DpiX;
+                if (dpi > 0) return Math.Max(1f, dpi / 96f);
+            }
+        }
+        catch { /* best-effort DPI probe */ }
+        return 1f;
+    }
+
+    // 2026-12-21: default panel size for this display. Width gets 12% headroom because the
+    // status-bar row is built from fixed-width buttons; height does not (a taller default
+    // would run past the bottom of the screen at 150%). Clamped to the work area.
+    private static Size DefaultPaletteSize()
+    {
+        var s = UiScale();
+        var w = (int)(440 * s * 1.12f);
+        var h = (int)(570 * s);
+        try
+        {
+            var wa = Screen.PrimaryScreen.WorkingArea;
+            w = Math.Min(w, Math.Max(320, wa.Width - 40));
+            h = Math.Min(h, Math.Max(470, wa.Height - 90));
+        }
+        catch { /* best-effort screen probe */ }
+        return new Size(w, h);
+    }
+
     private static void ApplyPaletteStateNow()
     {
         try
         {
             var st = LoadPaletteState();
-            if (string.IsNullOrEmpty(st.Dock)) { return; }
             var hwnd = PaletteHwnd();
             if (hwnd == IntPtr.Zero) { return; }
+            if (string.IsNullOrEmpty(st.Dock))
+            {
+                // Fresh profile: PaletteSet.Size is overwritten by the palette host on first show
+                // (comment above), so apply the DPI-scaled default size here, once, while floating.
+                if (!IsPaletteDocked(hwnd))
+                {
+                    var ds = DefaultPaletteSize();
+                    var w = ds.Width; var h = ds.Height;
+                    SetWindowPos(hwnd, IntPtr.Zero, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE | 0x0002 /* SWP_NOMOVE */);
+                    PluginLog.Info("Palette", "state: no saved state -> default size " + w + "x" + h + " (scale " + UiScale().ToString("0.##") + ")");
+                }
+                return;
+            }
             paletteStateApplying = true;
             try
             {
@@ -458,8 +503,12 @@ public static partial class HankPalette
         Loc.Init();   // 2026-09-14: 语言来源 config.json(locale)；auto = 跟随系统
         if (ps == null)
         {
-            // 名字给命令名 + 固定 GUID：AutoCAD 才会按 GUID 恢复上次的位置/尺寸/停靠边
-            ps = new PaletteSet("HANK_SHOW", PaletteId) { Size = new Size(440, 570), MinimumSize = new Size(320, 470),
+            // 2026-12-21 (hi-DPI): WinForms lays the control tree out at DeviceDpi/96 (1.5x on a
+            // 150% display) but the PaletteSet size was hard-coded in 96-dpi pixels, so the
+            // status-bar buttons and the settings rows were clipped on scaled displays.
+            // Scale the default size (and the minimum) by the same factor.
+            var ds = DefaultPaletteSize();   // DPI-scaled, clamped to the work area
+            ps = new PaletteSet("HANK_SHOW", PaletteId) { Size = ds, MinimumSize = new Size((int)(320 * UiScale()), (int)(470 * UiScale())),
                 Style = PaletteSetStyles.ShowAutoHideButton | PaletteSetStyles.ShowCloseButton };
             rootUc = new UserControl { Dock = DockStyle.Fill };
             rootUc.BackColor = Color.FromArgb(30, 30, 46);
@@ -1351,26 +1400,48 @@ public static partial class HankPalette
     // 2026-10-23 (Bro): the manual ships next to node.exe / config.json. Open THAT copy (offline,
     // matches the installed version) instead of a web link. Fall back to the autoloader help page
     // when an older install has no manual at the root.
+    // 2026-12-21 (Marketplace review): single lookup shared by the palette F1 filter and the
+    // ribbon button tooltip (F1 on hover needs the same help file). Returns null when no manual
+    // can be found, so callers can degrade instead of throwing.
+    internal static string? FindUserManualPath()
+    {
+        var candidates = new System.Collections.Generic.List<string>();
+        try
+        {
+            var relayDir = System.IO.Path.GetDirectoryName(RelayConfigPath()) ?? "";
+            if (relayDir.Length > 0) candidates.Add(System.IO.Path.Combine(relayDir, "\u4f7f\u7528\u624b\u518c.html"));
+            var root = PanelRootDir();
+            if (root.Length > 0)
+            {
+                candidates.Add(System.IO.Path.Combine(root, "\u4f7f\u7528\u624b\u518c.html"));
+                candidates.Add(System.IO.Path.Combine(root, "help.html"));
+            }
+            try
+            {
+                var appPlugins = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "Autodesk", "ApplicationPlugins");
+                // bundle folders: current name first, then the historical one (older installs)
+                candidates.Add(System.IO.Path.Combine(appPlugins, "Hank.bundle", "Contents", "Help", "index.html"));
+                candidates.Add(System.IO.Path.Combine(appPlugins, "Hank.bundle", "Contents", "Help", "index.html"));
+            }
+            catch { /* optional help index path probe */ }
+        }
+        catch { /* best-effort path probing */ }
+        foreach (var path in candidates)
+        {
+            if (!string.IsNullOrEmpty(path) && System.IO.File.Exists(path)) return path;
+        }
+        return null;
+    }
+
     private static void OpenUserManual()
     {
         try
         {
-            var candidates = new System.Collections.Generic.List<string>();
-            var relayDir = System.IO.Path.GetDirectoryName(RelayConfigPath()) ?? "";
-            if (relayDir.Length > 0) candidates.Add(System.IO.Path.Combine(relayDir, "\u4f7f\u7528\u624b\u518c.html"));
-            var root = PanelRootDir();
-            if (root.Length > 0) candidates.Add(System.IO.Path.Combine(root, "\u4f7f\u7528\u624b\u518c.html"));
-            try
+            var path = FindUserManualPath();
+            if (path != null)
             {
-                candidates.Add(System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "Autodesk", "ApplicationPlugins", "new-acad.bundle", "Contents", "Help", "index.html"));
-            }
-            catch { /* optional help index path probe */ }
-
-            foreach (var path in candidates)
-            {
-                if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) continue;
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
                 PluginLog.Info("Palette", "user manual opened: " + path);
                 SetStatus(Loc.T("● 已打开使用手册", "● User guide opened"), Color.FromArgb(166, 227, 161));

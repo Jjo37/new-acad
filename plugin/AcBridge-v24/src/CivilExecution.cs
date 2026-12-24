@@ -236,6 +236,11 @@ public static class CivilExecution
         // 2026-10-10 (批次6.1): 超时后统一交由看门狗处置——投递 ESC 打断卡住的交互命令 +
         // 周期探测命令上下文，一旦真正空闲立即解锁（不再盲等 60s）。
         linkedCts.Cancel();
+        if (cancellationToken.IsCancellationRequested && !timeoutCts.IsCancellationRequested)
+        {
+          HandleCancelledOperation("documentOp", execTask);
+          throw new OperationCanceledException("Operation was cancelled by the caller.");
+        }
         var diagOp = HandleAbandonedOperation("documentOp", execTask);
         throw new JsonRpcDispatchException(
           "CIVIL3D.OPERATION_TIMEOUT",
@@ -484,6 +489,14 @@ public static class CivilExecution
         // 2026-10-10 (批次6.1): 超时后统一交由看门狗处置——投递 ESC 打断卡住的交互命令 +
         // 周期探测命令上下文，一旦真正空闲立即解锁（不再盲等 60s）。
         linkedCts.Cancel(); // 停止延迟任务
+        // 2026-12-24: 取消 ≠ 超时。请求 token 取消（cancelJob / 客户端断开）时 Task.Delay(-1, linkedCts.Token)
+        //   也会结束，旧代码把它当超时抛 OPERATION_TIMEOUT → job 被记成 failed + 300s 超时文案。
+        //   取消就走取消：OperationCanceledException（job 层 catch 到 → AcknowledgeCancellation → state=cancelled）。
+        if (cancellationToken.IsCancellationRequested && !timeoutCts.IsCancellationRequested)
+        {
+          if (polluteOnTimeout) HandleCancelledOperation("command", execTask);
+          throw new OperationCanceledException("Operation was cancelled by the caller.");
+        }
         if (polluteOnTimeout)
         {
           var diagCmd = HandleAbandonedOperation("command", execTask);
@@ -809,6 +822,18 @@ public static class CivilExecution
     StartHostRecoveryWatchdog(kind, diag);
     try { PluginLog.Error("Exec", "[TIMEOUT-diag] op=" + kind + " " + diag); } catch { }
     return diag;
+  }
+
+  // 2026-12-24: 被「取消」放弃的操作 —— 记账 + 置忙（新请求快速失败 HOST_BUSY，不排队白等 25s），
+  //   操作真正跑完时由 TrackAbandonedTask 的延续 ClearHostBusy；不发 ESC、不写 TIMEOUT 诊断。
+  //   不起看门狗：它只探 CMDACTIVE/对话框，看不见「Idle 回调在跑」的 UI 线程忙——实测取消 3s 后
+  //   误报 recovered 把 HostBusy 提前清掉 → 下一个请求白等 25s 超时。
+  private static void HandleCancelledOperation(string kind, Task execTask)
+  {
+    TrackAbandonedTask(execTask);
+    SetHostBusy();
+    var diag = CaptureHostState();
+    try { PluginLog.Info("Exec", "[CANCEL-diag] op=" + kind + " " + diag); } catch { }
   }
 
   private static void StartHostRecoveryWatchdog(string kind, string initialDiag)

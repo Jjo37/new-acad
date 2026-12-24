@@ -1,4 +1,4 @@
-﻿# new-acad 卸载预清理（Inno Setup [UninstallRun] 调用，静默）
+﻿# Hank 卸载预清理（Inno Setup [UninstallRun] 调用，静默）
 # 停 relay/MCP 进程 + 删开机自启计划任务 + 还原 C3D 自动加载（Hank.lsp/acad.lsp）
 #
 # 2026-11-24: 加 -Hosts 参数
@@ -20,14 +20,14 @@ $ErrorActionPreference = "SilentlyContinue"
 $ROOT = $PSScriptRoot
 if (-not $ROOT) { $ROOT = Split-Path -Parent $MyInvocation.MyCommand.Path }
 
-# host-wiring.ps1 提供 Get-NewAcadHosts / Resolve-HostSelection / Remove-HostWiring（单一真相）
-$script:NewAcadRoot = $ROOT
+# host-wiring.ps1 提供 Get-HankHosts / Resolve-HostSelection / Remove-HostWiring（单一真相）
+$script:HankRoot = $ROOT
 . (Join-Path $ROOT "tools\host-wiring.ps1")
 function Ok { param($m) Write-Host $m }
 function Wn { param($m) Write-Host $m }
 
 $fullUninstall = [string]::IsNullOrWhiteSpace($Hosts)
-$allHosts = @(Get-NewAcadHosts -Root $ROOT)
+$allHosts = @(Get-HankHosts -Root $ROOT)
 $selected = if ($fullUninstall) { $allHosts } else { @(Resolve-HostSelection -AllHosts $allHosts -Selection $Hosts) }
 
 # ---------------------------------------------------------------------------
@@ -128,7 +128,7 @@ if ($fullUninstall) {
 
   # 0a. 先注销计划任务：watchdog 会在 relay 被杀后 10s 内把它拉起来，导致文件占用删不掉。
   $tasks = @()
-  try { $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^AcBridge-|Relay-Watchdog|^new-acad' }) } catch { }
+  try { $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^AcBridge-|Relay-Watchdog|^(new-acad|Hank)' }) } catch { }
   foreach ($t in $tasks) {
     try { Unregister-ScheduledTask -TaskName $t.TaskName -Confirm:$false -ErrorAction Stop; Ok ("scheduled task removed: " + $t.TaskName) } catch { Wn ("scheduled task remove failed: " + $t.TaskName) }
   }
@@ -144,6 +144,11 @@ if ($fullUninstall) {
     (Join-Path $env:LOCALAPPDATA "Autodesk\ApplicationPlugins")
   )
   $bundleNames = @(
+    "Hank.bundle",
+    "Hank.bundle.disabled-by-net10-preview",
+    "hank-net10.bundle",
+    "hank-net10.bundle.disabled-by-net10-preview",
+    # 2026-12-21: bundle folder names from before the product was renamed to Hank
     "new-acad.bundle",
     "new-acad.bundle.disabled-by-net10-preview",
     "new-acad-net10.bundle",
@@ -264,13 +269,15 @@ if ($fullUninstall) {
   $leftovers = @()
   foreach ($p in @(
       $ROOT,
+      (Join-Path $env:APPDATA "Autodesk\ApplicationPlugins\Hank.bundle"),
+      (Join-Path $env:LOCALAPPDATA "Autodesk\ApplicationPlugins\Hank.bundle"),
       (Join-Path $env:APPDATA "Autodesk\ApplicationPlugins\new-acad.bundle"),
       (Join-Path $env:LOCALAPPDATA "Autodesk\ApplicationPlugins\new-acad.bundle"),
       (Join-Path $env:LOCALAPPDATA "Civil3DMcpPlugin"))) {
     if (Test-Path -LiteralPath $p) { $leftovers += $p }
   }
   try {
-    foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^AcBridge-|Relay-Watchdog|^new-acad' })) { $leftovers += ("task:" + $t.TaskName) }
+    foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^AcBridge-|Relay-Watchdog|^(new-acad|Hank)' })) { $leftovers += ("task:" + $t.TaskName) }
   } catch { }
   if ($leftovers.Count -eq 0) {
     Write-Host "uninstall residue check: clean"

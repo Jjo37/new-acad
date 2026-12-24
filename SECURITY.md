@@ -1,6 +1,6 @@
 # Security Policy / 安全政策
 
-new-acad runs **inside your AutoCAD / Civil 3D process** and talks to an LLM using **your own API key**.
+Hank runs **inside your AutoCAD / Civil 3D process** and talks to an LLM using **your own API key**.
 We take reports about anything that breaks that trust seriously.
 
 ## Supported versions / 支持范围

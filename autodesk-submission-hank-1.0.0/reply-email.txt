@@ -1,0 +1,54 @@
+Subject: RE: Design and Make Marketplace : AutoCAD : new-acad - icon, app name and ribbon F1 addressed - Hank V1.0.0 ready to submit
+
+Dear Raghavendra,
+
+Thank you for the three follow-up items. All of them are addressed in **Hank V1.0.0** (2026-12-22). This is the first release under the new name; the version was re-baselined to 1.0.0 for the new listing (Hank 1.0.0 carries the same code as our previous 1.21.x build line).
+
+The updated listing has been submitted in Publisher Center just now (app id 1676737226766529184, status "Pending review").
+
+Submission file: hank-setup-v1.0.0.zip - 30,079,071 bytes (uploaded in the Publisher Center submission).
+The zip contains:
+  - hank-setup-v1.0.0.exe  - 30,536,362 bytes, SHA-256 9169f4ad310c417e0de96a7ac95f928d4337c4fba77b96d6b31e86db948bab13 (the installer)
+  - Hank-User-Guide.html   - the offline user guide (Chinese / English)
+  - mcp-manifest.json      - the MCP tool manifest
+  - README.txt             - install / uninstall notes and the hash above
+We used a zip because the Publisher Center upload field accepts zip / rar / msi / pdf and not .exe. If you would rather receive the bare .exe, tell us and we will send it another way.
+
+1. App icon - redesigned to the publisher guidelines
+
+We read Icons_Publishers.zip and produced a new icon instead of adjusting the old one: a black rounded square, a white speech bubble and a simple geometric "H" inside - two colours only, no Autodesk/AutoCAD elements, no screenshot, no gradient, no text other than the letter mark.
+
+- Store icon: 120 x 120 px PNG, 32-bit RGBA, 3 px corner radius (attached: icon-120.png; icon-512.png for preview).
+- In-product icon: .ico with 16/32/48/256 px frames, square corners, plus 16/32 px bitmaps embedded in the plugin DLL for the ribbon button.
+- The installer now carries the same icon (SetupIconFile); previously it showed the Inno Setup default icon.
+
+2. App name - now "Hank"
+
+You are right that "ACAD" reads as AutoCAD. The product was already branded Hank inside the UI; everything outside now matches it:
+
+- Store display name: Hank. The description keeps the functional wording: AI assistant for AutoCAD / Civil 3D.
+- Installer title, Start-menu group, "Apps & features" entry, uninstall prompts, autoloader bundle name (Hank.bundle) and PackageContents.xml (Name / AppName / AppNameSpace / CompanyDetails) all say Hank.
+- Release artifacts are now hank-setup-<version>.exe / hank-v<version>.zip.
+- Renaming an install is handled safely: the installer copies the user's existing data (settings and API key, projects, AI memory, knowledge base) from the old folder before installing, and the old autoload entry is still removed, so an upgrade never ends up with two copies loaded.
+- Unchanged on purpose: our repository URL, the bundle ProductCode/UpgradeCode, and the command names. They are identifiers, not branding.
+
+If you would like a different name (for example a more descriptive one), tell us and we will change it - but "Hank" is what the product is called in its UI and documentation.
+
+3. F1 help on a ribbon button - implemented
+
+- New Hank ribbon tab with one large button (icon + "Hank"). Clicking it opens the assistant palette (same as the HANK_SHOW command).
+- Hovering shows the tooltip; pressing F1 while hovering opens the bundled offline user guide. The tooltip carries the help topic and help source, so F1 resolves to our manual rather than a web page.
+- The palette-level F1 (when the palette has focus) is still there. F1 pressed in the drawing area still opens AutoCAD's own help - we do not override AutoCAD's global F1.
+- Everything is created in code (no CUIX), is created once and survives reloads.
+
+4. Custom installer - noted as acceptable, thank you; we are keeping it.
+
+5. MCP manifest - attached again as mcp-manifest.json, in the template format you sent: mcp_manifest_version 1.0, app_model "A", mcp_spec_version 2025-11-25, server (name "hank", transport stdio), 35 tools with inputSchema, empty resources/prompts, the two declared external_endpoints (loopback 8080 CAD bridge; user-supplied LLM endpoint), autodesk_apis_used and ai_llm_providers. Tool count and names are unchanged from the previous submission.
+
+6. MCP Publisher Declaration Form - submitted today (2026-12-22). We found the form on the MCP publisher guide page (https://aps.autodesk.com/app-store/mcp-publisher-guide) and filled it there: local MCP server, 35 canonical tools listed, external endpoints (loopback CAD bridge 127.0.0.1:8080, loopback palette bridge 127.0.0.1:3000, and the user-configured LLM endpoint), data categories and retention, AI/LLM usage, and the mcp-manifest.json attached. Note the form accepts multiple responses: we submitted once, then noticed the browser's auto-translate had altered some free-text fields, so we submitted a second, clean English response - please use the latest one. If your copy of the form differs from the public one, send us the link and we will resubmit on your version.
+
+7. Other changes since v1.18.1 (the version you reviewed): dependency security upgrades, more verified write operations, and several real-host fixes. Method catalogue is 448; MCP tool set is 35 canonical tools (unchanged). No new network endpoints, no new permissions, no bundled credentials.
+
+Thanks,
+Jjo
+Hank - https://github.com/Jjo37/new-acad

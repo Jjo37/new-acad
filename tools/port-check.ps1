@@ -1,16 +1,16 @@
-﻿# port-check.ps1 — new-acad 端口一键检测（双击 port-check.bat 或右键"使用 PowerShell 运行"）
+﻿# port-check.ps1 — Hank 端口一键检测（双击 port-check.bat 或右键"使用 PowerShell 运行"）
 # 检测: 8080(插件) / 19876(relay) / 3000(MCP) / 18789(Gateway，可用 config.gatewayPort 覆盖)
 # 输出: 每端口 监听状态 + 占用进程；自动给结论（谁在线/谁被抢/怎么修）
 # 2026-09-21: 输出双语（跟随 config.json 的 locale，auto=系统语言），见 tools\locale.ps1
 $ErrorActionPreference = "SilentlyContinue"
 # 脚本位于 <根>\tools\，项目根 = 脚本目录的父级
-$ROOT = if ($PSScriptRoot) { Split-Path $PSScriptRoot -Parent } else { "D:\new-acad" }
+$ROOT = if ($PSScriptRoot) { Split-Path $PSScriptRoot -Parent } else { "C:\Program Files\Hank" }
 
 . (Join-Path $PSScriptRoot "locale.ps1")
 Initialize-NaLocale $ROOT | Out-Null
 
 Write-Host ""
-Write-Host (T "===== new-acad 端口检测 =====" "===== new-acad Port Check =====") -ForegroundColor Cyan
+Write-Host (T "===== Hank 端口检测 =====" "===== Hank Port Check =====") -ForegroundColor Cyan
 
 # 读取 config.json 配置的端口（插件也读这个文件，改这里全对齐）
 $cfg = @{}

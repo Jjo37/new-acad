@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>new-acad 使用手册 · User Guide</title>
+<title>Hank 使用手册 · User Guide</title>
 <style>
   :root{
     /* 取自面板配色（Catppuccin Mocha）：面板底 #1E1E2E / 工具条 #313244 / 文字 #CDD6F4 */
@@ -114,7 +114,7 @@
 <body class="lang-zh">
 
 <header class="topbar">
-  <div class="brand">new-acad<span class="ver">使用手册 · User Guide</span></div>
+  <div class="brand">Hank<span class="ver">使用手册 · User Guide</span></div>
   <div class="lang-switch">
     <button type="button" data-lang="zh" class="active">中文</button>
     <button type="button" data-lang="en">English</button>
@@ -158,7 +158,7 @@
     </li>
     <li class="has-sub"><button type="button" class="twisty" data-for="sub-ch3" aria-expanded="true" title="折叠/展开">▾</button><a href="#ch3" class="chap"><span class="zh">3 安装后的文件结构</span><span class="en">3 Files on disk</span></a>
       <ol class="sub" id="sub-ch3">
-        <li><a href="#ch3-1" data-sub="ch3-1"><span class="zh">3.1 安装目录（C:\Program Files\new-acad）</span><span class="en">3.1 Install folder (C:\Program Files\new-acad)</span></a></li>
+        <li><a href="#ch3-1" data-sub="ch3-1"><span class="zh">3.1 安装目录（C:\Program Files\Hank）</span><span class="en">3.1 Install folder (C:\Program Files\Hank)</span></a></li>
         <li><a href="#ch3-2" data-sub="ch3-2"><span class="zh">3.2 用户目录（不在安装目录里）</span><span class="en">3.2 User folders (outside the install dir)</span></a></li>
         <li><a href="#ch3-3" data-sub="ch3-3"><span class="zh">3.3 数据目录（exchange\）</span><span class="en">3.3 Data folder (exchange\)</span></a></li>
         <li><a href="#ch3-4" data-sub="ch3-4"><span class="zh">3.4 config.json 字段</span><span class="en">3.4 config.json fields</span></a></li>
@@ -220,7 +220,7 @@
   <h2><span class="zh">0 这是什么</span><span class="en">0 What this is</span></h2>
 
   <div class="zh">
-    <p class="lead">new-acad 是长在 <b>AutoCAD / Civil 3D 面板里的 AI 助手</b>：你用大白话描述要做什么，它直接在你的图纸里画、改、量、导出。</p>
+    <p class="lead">Hank 是长在 <b>AutoCAD / Civil 3D 面板里的 AI 助手</b>：你用大白话描述要做什么，它直接在你的图纸里画、改、量、导出。</p>
 
     <h3 id="ch0-1-zh">和"网页版 AI"的区别</h3>
     <ul>
@@ -249,7 +249,7 @@
   </div>
 
   <div class="en">
-    <p class="lead">new-acad is an <b>AI assistant that lives inside the AutoCAD / Civil 3D palette</b>: you describe the task in plain language and it draws, edits, measures and exports in your drawing.</p>
+    <p class="lead">Hank is an <b>AI assistant that lives inside the AutoCAD / Civil 3D palette</b>: you describe the task in plain language and it draws, edits, measures and exports in your drawing.</p>
 
     <h3 id="ch0-1-en">How it differs from a chat website</h3>
     <ul>
@@ -288,7 +288,7 @@
       <tr><th>项目</th><th>要求</th></tr>
       <tr><td>操作系统</td><td>Windows 10 / 11（64 位）</td></tr>
       <tr><td>CAD</td><td><b>Autodesk AutoCAD 2025 或 2026</b>（正版，自行准备）；装了 <b>Civil 3D 2025 / 2026 / 2027</b> 则额外获得路线 / 曲面 / 廊道 / 管网等专业能力</td></tr>
-      <tr><td>权限</td><td>安装需要<b>管理员</b>（默认装到 <code>C:\Program Files\new-acad</code>）</td></tr>
+      <tr><td>权限</td><td>安装需要<b>管理员</b>（默认装到 <code>C:\Program Files\Hank</code>）</td></tr>
       <tr><td>磁盘</td><td>约 300 MB（含内置 Node 运行时与离线手册）</td></tr>
       <tr><td>网络</td><td>需要能访问你选的那家模型服务；不需要连我们的服务器</td></tr>
     </table>
@@ -299,7 +299,7 @@
 
     <h3 id="ch1-2-zh">1.2 安装（4 步）</h3>
     <ol class="steps">
-      <li><b>下载</b>安装包 <code>new-acad-setup-v1.21.0.exe</code>。</li>
+      <li><b>下载</b>安装包 <code>hank-setup-v1.0.1.exe</code>。</li>
       <li><b>双击运行</b>，允许管理员权限。安装向导支持中文 / English。</li>
       <li><b>走完向导</b>。装完会调用 <code>install.ps1</code>：检测 AutoCAD / Civil 3D 版本、注册插件自启、引导你填 AI 配置。</li>
       <li><b>完成</b>。勾选"打开使用手册"会打开本文件；随后启动 AutoCAD 或 Civil 3D。</li>
@@ -322,7 +322,7 @@
     </div>
 
     <h3 id="ch1-3-zh">1.3 静默安装（企业 / 批量部署）</h3>
-    <p><code>new-acad-setup-v1.21.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART</code></p>
+    <p><code>hank-setup-v1.0.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART</code></p>
     <div class="callout warn">
       <span class="t">静默安装会跳过配置向导</span>
       向导被跳过（<code>skipifsilent</code>），所以<b>不会</b>自动检测 CAD、不会写配置。装完需要人工打开面板填 Key，或直接预置 <code>config.json</code>（字段见 <a href="#ch3">第 3 章</a>）。
@@ -351,7 +351,7 @@
     <h3 id="ch1-5-zh">1.5 卸载</h3>
     <ol class="steps">
       <li><b>先关掉 CAD</b>（插件 DLL 运行中被锁定，不关会卸不干净）。</li>
-      <li>Windows「设置 → 应用 → 已安装的应用」找到 <b>new-acad</b>，卸载。</li>
+      <li>Windows「设置 → 应用 → 已安装的应用」找到 <b>Hank</b>，卸载。</li>
       <li>或运行安装目录下的 <code>uninstall.bat</code>。</li>
     </ol>
     <p>只想让某个 CAD 版本不再加载插件（其他版本照常用）？不用卸载整个程序，用 <code>manage-hosts.bat</code> 的 <code>r 编号</code>（见 <a href="#ch1-4b">1.4b</a>）。</p>
@@ -361,7 +361,7 @@
       <ul>
         <li><code>exchange\</code> 下的项目、工作流记录、导出文件 —— <b>那是你的成果</b>。</li>
         <li><code>%LOCALAPPDATA%\Civil3DMcpPlugin\plugin.log</code>（排查问题用）。</li>
-        <li><code>%APPDATA%\Autodesk\ApplicationPlugins\new-acad.bundle</code>（彻底清理时手动删）。</li>
+        <li><code>%APPDATA%\Autodesk\ApplicationPlugins\Hank.bundle</code>（彻底清理时手动删）。</li>
       </ul>
     </div>
   </div>
@@ -372,7 +372,7 @@
       <tr><th>Item</th><th>Requirement</th></tr>
       <tr><td>OS</td><td>Windows 10 / 11 (64-bit)</td></tr>
       <tr><td>CAD</td><td><b>Autodesk AutoCAD 2025 or 2026</b> (licensed copy). With <b>Civil 3D 2025 / 2026 / 2027</b> installed you also get alignments / surfaces / corridors / pipe networks</td></tr>
-      <tr><td>Privileges</td><td><b>Administrator</b> to install (defaults to <code>C:\Program Files\new-acad</code>)</td></tr>
+      <tr><td>Privileges</td><td><b>Administrator</b> to install (defaults to <code>C:\Program Files\Hank</code>)</td></tr>
       <tr><td>Disk</td><td>~300 MB (bundled Node runtime and offline manual)</td></tr>
       <tr><td>Network</td><td>Must reach the model provider you choose; no connection to our servers needed</td></tr>
     </table>
@@ -383,7 +383,7 @@
 
     <h3 id="ch1-2-en">1.2 Install (4 steps)</h3>
     <ol class="steps">
-      <li><b>Download</b> <code>new-acad-setup-v1.21.0.exe</code>.</li>
+      <li><b>Download</b> <code>hank-setup-v1.0.1.exe</code>.</li>
       <li><b>Run it</b> and allow administrator rights. The wizard speaks Chinese and English.</li>
       <li><b>Finish the wizard.</b> It runs <code>install.ps1</code>: detect AutoCAD / Civil 3D, register autoload, guide you through the AI settings.</li>
       <li><b>Done.</b> Tick "open the manual" and start AutoCAD or Civil 3D.</li>
@@ -406,7 +406,7 @@
     </div>
 
     <h3 id="ch1-3-en">1.3 Silent install (enterprise)</h3>
-    <p><code>new-acad-setup-v1.21.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART</code></p>
+    <p><code>hank-setup-v1.0.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART</code></p>
     <div class="callout warn">
       <span class="t">Silent install skips the setup wizard</span>
       Because of <code>skipifsilent</code> it does <b>not</b> detect Civil 3D and does <b>not</b> write configuration. Fill in the key from the palette afterwards, or pre-seed <code>config.json</code> (fields in <a href="#ch3">chapter 3</a>).
@@ -435,7 +435,7 @@
     <h3 id="ch1-5-en">1.5 Uninstall</h3>
     <ol class="steps">
       <li><b>Close CAD first</b> (the plugin DLL is locked while it runs).</li>
-      <li>Windows "Settings → Apps" → <b>new-acad</b> → Uninstall.</li>
+      <li>Windows "Settings → Apps" → <b>Hank</b> → Uninstall.</li>
       <li>Or run <code>uninstall.bat</code> in the install folder.</li>
     </ol>
     <p>Want one CAD version to stop loading the plugin while keeping the rest? No full uninstall needed — run <code>manage-hosts.bat</code> and use <code>r &lt;n&gt;</code> (see <a href="#ch1-4b">1.4b</a>).</p>
@@ -445,7 +445,7 @@
       <ul>
         <li><code>exchange\</code> — your projects, workflow records and exported files: <b>your work</b>.</li>
         <li><code>%LOCALAPPDATA%\Civil3DMcpPlugin\plugin.log</code>.</li>
-        <li><code>%APPDATA%\Autodesk\ApplicationPlugins\new-acad.bundle</code> (delete by hand for a clean sweep).</li>
+        <li><code>%APPDATA%\Autodesk\ApplicationPlugins\Hank.bundle</code> (delete by hand for a clean sweep).</li>
       </ul>
     </div>
   </div>
@@ -611,7 +611,7 @@
   <h2><span class="zh">3 安装后的文件结构</span><span class="en">3 Files on disk</span></h2>
 
   <div class="zh">
-    <h3 id="ch3-1-zh">3.1 安装目录（<code>C:\Program Files\new-acad</code>）</h3>
+    <h3 id="ch3-1-zh">3.1 安装目录（<code>C:\Program Files\Hank</code>）</h3>
     <table>
       <tr><th>路径</th><th>是什么</th></tr>
       <tr><td><code>node.exe</code></td><td>内置 Node 运行时（不依赖你机器上装没装 Node）</td></tr>
@@ -628,7 +628,7 @@
     <h3 id="ch3-2-zh">3.2 用户目录（不在安装目录里）</h3>
     <table>
       <tr><th>路径</th><th>是什么</th></tr>
-      <tr><td><code>%APPDATA%\Autodesk\ApplicationPlugins\new-acad.bundle\</code></td><td>插件 autoloader 注册目录；CAD 启动时从这里加载插件</td></tr>
+      <tr><td><code>%APPDATA%\Autodesk\ApplicationPlugins\Hank.bundle\</code></td><td>插件 autoloader 注册目录；CAD 启动时从这里加载插件</td></tr>
       <tr><td><code>%LOCALAPPDATA%\Civil3DMcpPlugin\plugin.log</code></td><td><b>插件自己的日志</b>（CAD 侧报错、超时、看门狗）</td></tr>
     </table>
 
@@ -668,7 +668,7 @@
   </div>
 
   <div class="en">
-    <h3 id="ch3-1-en">3.1 Install folder (<code>C:\Program Files\new-acad</code>)</h3>
+    <h3 id="ch3-1-en">3.1 Install folder (<code>C:\Program Files\Hank</code>)</h3>
     <table>
       <tr><th>Path</th><th>What it is</th></tr>
       <tr><td><code>node.exe</code></td><td>Bundled Node runtime (no system Node needed)</td></tr>
@@ -685,7 +685,7 @@
     <h3 id="ch3-2-en">3.2 User folders (outside the install dir)</h3>
     <table>
       <tr><th>Path</th><th>What it is</th></tr>
-      <tr><td><code>%APPDATA%\Autodesk\ApplicationPlugins\new-acad.bundle\</code></td><td>Autoloader registration; Civil 3D loads the plugin from here</td></tr>
+      <tr><td><code>%APPDATA%\Autodesk\ApplicationPlugins\Hank.bundle\</code></td><td>Autoloader registration; Civil 3D loads the plugin from here</td></tr>
       <tr><td><code>%LOCALAPPDATA%\Civil3DMcpPlugin\plugin.log</code></td><td><b>The plugin's own log</b> (CAD-side errors, timeouts, watchdog)</td></tr>
     </table>
 
@@ -1505,7 +1505,7 @@
     </ol>
     <table>
       <tr><th>日志</th><th>路径</th><th>看什么</th></tr>
-      <tr><td>服务日志</td><td><code>C:\Program Files\new-acad\server\relay.log</code></td><td>模型调用、任务进度、错误码</td></tr>
+      <tr><td>服务日志</td><td><code>C:\Program Files\Hank\server\relay.log</code></td><td>模型调用、任务进度、错误码</td></tr>
       <tr><td>服务守护日志</td><td><code>...\server\relay-launcher.log</code></td><td>服务反复重启的原因</td></tr>
       <tr><td>插件日志</td><td><code>%LOCALAPPDATA%\Civil3DMcpPlugin\plugin.log</code></td><td>CAD 侧报错、超时、看门狗</td></tr>
       <tr><td>调用轨迹</td><td><code>...\exchange\trace\trace-YYYYMMDD.jsonl</code></td><td>每次调用的参数 / 耗时 / 结果</td></tr>
@@ -1567,7 +1567,7 @@
     </ol>
     <table>
       <tr><th>Log</th><th>Path</th><th>What it tells you</th></tr>
-      <tr><td>Service</td><td><code>C:\Program Files\new-acad\server\relay.log</code></td><td>Model calls, task progress, error codes</td></tr>
+      <tr><td>Service</td><td><code>C:\Program Files\Hank\server\relay.log</code></td><td>Model calls, task progress, error codes</td></tr>
       <tr><td>Launcher</td><td><code>...\server\relay-launcher.log</code></td><td>Why the service keeps restarting</td></tr>
       <tr><td>Plugin</td><td><code>%LOCALAPPDATA%\Civil3DMcpPlugin\plugin.log</code></td><td>CAD-side errors, timeouts, watchdog</td></tr>
       <tr><td>Trace</td><td><code>...\exchange\trace\trace-YYYYMMDD.jsonl</code></td><td>Per-call parameters, duration, result</td></tr>
@@ -1583,8 +1583,8 @@
 </section>
 
 <footer>
-  <span class="zh">new-acad 使用手册 · 对应版本 v1.21.0 · 2026-12-01</span>
-  <span class="en">new-acad User Guide · for version v1.21.0 · 2026-12-09</span>
+  <span class="zh">Hank 使用手册 · 对应版本 v1.0.1 · 2026-12-01</span>
+  <span class="en">Hank User Guide · for version v1.0.1 · 2026-12-09</span>
 </footer>
 
 </main>
@@ -1602,11 +1602,11 @@
     body.classList.add('lang-' + lang);
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
     buttons.forEach(function (b) { b.classList.toggle('active', b.dataset.lang === lang); });
-    try { localStorage.setItem('newacad-manual-lang', lang); } catch (e) {}
+    try { localStorage.setItem('hank-manual-lang', lang); } catch (e) {}
   }
 
   var saved = null;
-  try { saved = localStorage.getItem('newacad-manual-lang'); } catch (e) {}
+  try { saved = localStorage.getItem('hank-manual-lang'); } catch (e) {}
   apply(saved || ((navigator.language || 'zh').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en'));
 
   buttons.forEach(function (b) { b.addEventListener('click', function () { apply(b.dataset.lang); }); });
@@ -1623,7 +1623,7 @@
 
   // 折叠：每个分支一个 twisty，状态记在本地
   var state = {};
-  try { state = JSON.parse(localStorage.getItem('newacad-manual-toc') || '{}') || {}; } catch (e) { state = {}; }
+  try { state = JSON.parse(localStorage.getItem('hank-manual-toc') || '{}') || {}; } catch (e) { state = {}; }
   document.querySelectorAll('.toc .twisty').forEach(function (btn) {
     var box = document.getElementById(btn.dataset.for);
     if (!box) return;
@@ -1634,7 +1634,7 @@
       btn.setAttribute('aria-expanded', open ? 'false' : 'true');
       box.hidden = open;
       state[btn.dataset.for] = !open;
-      try { localStorage.setItem('newacad-manual-toc', JSON.stringify(state)); } catch (e) {}
+      try { localStorage.setItem('hank-manual-toc', JSON.stringify(state)); } catch (e) {}
     });
   });
 

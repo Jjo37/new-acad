@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  new-acad 一键部署脚本 — 环境检查 + 自动加载 + MCP/Relay 自启
+  Hank 一键部署脚本 — 环境检查 + 自动加载 + MCP/Relay 自启
 .NOTES
   2026-08-03 重写：修复编码（原文件 UTF-8 被 GBK 误读成乱码），逻辑不变
   2026-09-11: C3D 路径改注册表动态检测（tools/find-civil3d.ps1），支持 2025/2026（2024 = .NET Framework 4.8，与本插件 net8.0 构建不兼容）
@@ -11,7 +11,7 @@ param([string]$Locale = "", [string]$Hosts = "", [switch]$NonInteractive, [switc
 $ErrorActionPreference = "Stop"
 
 # 2026-10-19: 安装失败不能再"闪退"——全程落日志，出错弹框并告知日志路径
-$script:InstallLog = Join-Path $env:TEMP ("newacad-install-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
+$script:InstallLog = Join-Path $env:TEMP ("hank-install-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
 try { Start-Transcript -Path $script:InstallLog -Force | Out-Null } catch { }
 trap {
   $errMsg = "安装脚本出错：" + $_.Exception.Message
@@ -22,7 +22,7 @@ trap {
   Write-Host ("日志：" + $script:InstallLog) -ForegroundColor Yellow
   try {
     Add-Type -AssemblyName PresentationFramework -ErrorAction Stop
-    [System.Windows.MessageBox]::Show(($errMsg + [Environment]::NewLine + [Environment]::NewLine + $where + [Environment]::NewLine + [Environment]::NewLine + "日志：" + $script:InstallLog), "new-acad 安装失败") | Out-Null
+    [System.Windows.MessageBox]::Show(($errMsg + [Environment]::NewLine + [Environment]::NewLine + $where + [Environment]::NewLine + [Environment]::NewLine + "日志：" + $script:InstallLog), "Hank 安装失败") | Out-Null
   } catch {
     Write-Host "按回车关闭..." -ForegroundColor Yellow
     try { [void][System.Console]::ReadLine() } catch { }
@@ -48,7 +48,7 @@ $net8Dll = "$pluginRoot\Civil3DMcpPlugin.dll"
 $net10Dll = "$pluginRoot\net10\Civil3DMcpPlugin.dll"
 # 2026-11-24: 宿主接线（Hank.lsp / acad.lsp / Applications 注册表）抽到 tools/host-wiring.ps1，
 # 与 tools/manage-hosts.ps1（后续加装、单版本卸载）共用同一份实现——两处各写一份必然漂移。
-$script:NewAcadRoot = $ROOT
+$script:HankRoot = $ROOT
 . "$ROOT\tools\host-wiring.ps1"
 
 
@@ -84,7 +84,7 @@ if ($Locale) {
   } else { Wn "未知 -Locale 值 '$Locale'（忽略，保持现有设置）" }
 }
 
-Write-Host "`n===== new-acad 环境检查 =====`n" -ForegroundColor Cyan
+Write-Host "`n===== Hank 环境检查 =====`n" -ForegroundColor Cyan
 
 # ---------- 1. 目录完整性 ----------
 Write-Host "--- 1/11 目录完整性 ---" -ForegroundColor Yellow
@@ -329,7 +329,7 @@ ws.Run cmd, 0, False
   } else {
     $trigger = New-ScheduledTaskTrigger -AtLogOn
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName 'AcBridge-Relay' -Description 'new-acad relay 守护 launcher（登录自启）' -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+    Register-ScheduledTask -TaskName 'AcBridge-Relay' -Description 'Hank relay 守护 launcher（登录自启）' -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
     Ok "Relay 开机自启: 计划任务已创建"
   }
 } catch { Wn "Relay 开机自启注册失败: $_" }

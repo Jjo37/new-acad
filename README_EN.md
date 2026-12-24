@@ -1,4 +1,4 @@
-# new-acad
+# Hank
 
 > An **in-app AI engineering assistant** for AutoCAD / Civil 3D — it brings its own brain and talks to CAD directly; you just bring a model key
 
@@ -8,8 +8,8 @@
 
 [![M8ven Verified](https://m8ven.ai/badge/mcp/jjo37/new-acad?variant=verified)](https://m8ven.ai/mcp/jjo37/new-acad?s=readme)
 
-<a href="https://aiagentsdirectory.com/agent/new-acad" target="_blank" rel="noopener" title="Discover new-acad on AI Agents Directory">
-  <img src="https://aiagentsdirectory.com/featured-badge.svg?v=2024" alt="new-acad - Featured on AI Agents Directory" width="200" height="50" />
+<a href="https://aiagentsdirectory.com/agent/new-acad" target="_blank" rel="noopener" title="Discover Hank on AI Agents Directory">
+  <img src="https://aiagentsdirectory.com/featured-badge.svg?v=2024" alt="Hank - Featured on AI Agents Directory" width="200" height="50" />
 </a>
 
 This is not "yet another pile of CAD tools for an AI". It is **an agent that understands Civil 3D engineering practice, living inside CAD**.
@@ -29,7 +29,7 @@ The built-in agent exposes **exactly 2 tools** to the model (call the plugin, ca
 
 ## What is this
 
-new-acad is made of three parts:
+Hank is made of three parts:
 
 | Component | Path | What it does |
 |-----------|------|--------------|
@@ -132,7 +132,7 @@ new-acad is made of three parts:
 
 **Uninstall**
 
-- Installed via the installer: remove `new-acad` from Windows *Apps & features* (or Start menu → Uninstall new-acad; it runs the Inno Setup uninstaller)
+- Installed via the installer: remove `Hank` from Windows *Apps & features* (or Start menu → Uninstall Hank; it runs the Inno Setup uninstaller)
 - Portable zip: run `uninstall.ps1` (removes the autostart task, the `Hank.lsp` autoload entry and leftover processes)
 
 ---
@@ -170,7 +170,7 @@ powershell -ExecutionPolicy Bypass -File build-installer.ps1   # → installer (
 ## Repository layout
 
 ```
-new-acad/
+Hank/
 ├── plugin/
 │   ├── AcBridge-v24/
 │   │   ├── src/            C# sources (55 files: plugin + palette)

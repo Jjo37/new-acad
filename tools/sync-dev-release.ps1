@@ -21,7 +21,7 @@ $files = @(
   'README.md','ONBOARDING.md','POSITIONING.md','PRIVACY.md','SECURITY.md','workflow-guide.md','glama.json','使用手册.html',
   'KNOWN-ISSUES.md',   # 已知问题台账（唯一来源）
   # 运行脚本
-  'install.ps1','uninstall.ps1','uninstall-pre.ps1','config.json','relay-launcher.js',
+  'install.ps1','uninstall.ps1','uninstall-pre.ps1','config.json','relay-launcher.js','manage-hosts.bat',
   # 构建脚本
   'build-dist.ps1','build-installer.ps1','build-plugin.ps1','build-plugin.bat','.gitignore',
   # 插件产物（只同步 DLL 三件套，不同步 src/）
@@ -213,7 +213,7 @@ Write-Host ("`n[OK] 已同步 {0} 个文件到 {1}" -f $toSync.Count, $To) -Fore
 $mem = Join-Path $To 'server\memory\agent-memory.md'
 if (Test-Path $mem) {
   $neutral = @'
-# new-acad LLM Agent 长期记忆
+# Hank LLM Agent 长期记忆
 
 <!-- 准入原则（最高优先）：只存"规则类 / 用户习惯 / 工具方法"。
      具体任务数据、图纸内容、一次性上下文（算量结果 / 选中集 / 某张图的处理）禁止写入——会污染记忆。

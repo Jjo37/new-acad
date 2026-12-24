@@ -1,7 +1,7 @@
 // parameterise the KNOWN-GOOD 22-point XAML: keep structure identical, replace only the Delta values with expressions
 const fs = require('fs');
-const SRC = 'D:/new-acad/exchange/projects/ROAD REHABILITATION OF MUNICIPIO ROADS JCT A-16 BOBONARO TO LOLOTOE TOWN STA. 0+000 – 8+900 (8.9 KM)/agent-work/ref-full.xaml';
-const OUT = 'D:/new-acad/knowledge/sac-templates/UDitch-param.xaml';
+const SRC = process.argv[2] || require('path').join(__dirname, 'ref-full.xaml');   // source XAML (22-point U-ditch)
+const OUT = process.argv[3] || require('path').join(__dirname, 'UDitch-param.xaml');   // generated parametrised XAML
 let s = fs.readFileSync(SRC, 'utf8');
 
 const PARAMS = [

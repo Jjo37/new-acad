@@ -3,7 +3,7 @@
   "app_model": "A",
   "mcp_spec_version": "2025-11-25",
   "server": {
-    "name": "civil3d-mcp",
+    "name": "hank",
     "transport": "stdio",
     "startup": "node.exe server/mcp/build/index.js",
     "description": "Civil 3D / AutoCAD bridge: domain tools that dispatch to the local CAD plugin over TCP 8080."

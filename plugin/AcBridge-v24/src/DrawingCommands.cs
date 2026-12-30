@@ -346,6 +346,7 @@ public static class DrawingCommands
     var path = PluginRuntime.GetRequiredString(parameters, "path");
     var readOnly = PluginRuntime.GetOptionalBool(parameters, "readOnly") ?? false;
     var doAudit = PluginRuntime.GetOptionalBool(parameters, "auditFonts") ?? true;
+    var doXrefAudit = PluginRuntime.GetOptionalBool(parameters, "auditXrefs") ?? false;
     var fontFallback = (PluginRuntime.GetOptionalString(parameters, "fontFallback") ?? "auto").Trim();
     var resolved = FileBoundary.ResolveImportPath(path, ".dwg", ".dwt");
 
@@ -461,6 +462,17 @@ public static class DrawingCommands
       catch (System.Exception ex)
       {
         result["fontAudit"] = new Dictionary<string, object?> { ["checked"] = false, ["error"] = ex.GetType().Name + ": " + ex.Message };
+      }
+    }
+    if (openResult is Dictionary<string, object?> xresult && doXrefAudit)
+    {
+      try
+      {
+        xresult["xrefAudit"] = await CivilExecution.ReadAsync<object?>((doc, db, tr) => XrefAudit.AuditCore(db, tr, "active"));
+      }
+      catch (System.Exception ex)
+      {
+        xresult["xrefAudit"] = new Dictionary<string, object?> { ["checked"] = false, ["error"] = ex.GetType().Name + ": " + ex.Message };
       }
     }
     return openResult;

@@ -986,8 +986,11 @@ public static class QcCommands
         {
           return new Dictionary<string, object?>
           {
+            ["checked"] = true,
+            ["count"] = 0,
             ["findings"] = findings,
             ["totalViolations"] = 0,
+            ["verdict"] = "ok",
           };
         }
 
@@ -1091,9 +1094,12 @@ public static class QcCommands
 
         return new Dictionary<string, object?>
         {
+          ["checked"] = true,
           ["layerPrefix"] = layerPrefix,
+          ["count"] = findings.Count,
           ["findings"] = findings,
           ["totalViolations"] = findings.Count,
+          ["verdict"] = findings.Count == 0 ? "ok" : "violations",
         };
       }
       catch (JsonRpcDispatchException)

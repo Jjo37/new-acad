@@ -1220,10 +1220,33 @@ public static partial class AcadCommands
       foreach (ObjectId id in lt)
       {
         var lr = (LayerTableRecord)transaction.GetObject(id, OpenMode.ForRead);
+        // 2026-12-28 P1: layer definition fields (dependency / layer-baseline audits need them)
+        string linetype = "";
+        try
+        {
+          if (!lr.LinetypeObjectId.IsNull)
+          {
+            var ltr = transaction.GetObject(lr.LinetypeObjectId, OpenMode.ForRead) as LinetypeTableRecord;
+            linetype = ltr?.Name ?? "";
+          }
+        }
+        catch { /* unusual linetype record: report empty rather than fail the list */ }
+        int transparencyPct = 0;
+        try { transparencyPct = (int)Math.Round((255 - lr.Transparency.Alpha) * 100.0 / 255.0); }
+        catch { /* transparency unreadable: keep 0 */ }
+        string description = "";
+        bool plottable = true;
+        try { description = lr.Description ?? ""; } catch { /* description unreadable */ }
+        try { plottable = lr.IsPlottable; } catch { /* plot flag unreadable */ }
         layers.Add(new Dictionary<string, object?>
         {
           ["name"] = lr.Name,
           ["color"] = lr.Color.ToString(),
+          ["linetype"] = linetype,
+          ["lineweight"] = (int)lr.LineWeight,
+          ["transparency"] = transparencyPct,
+          ["plot"] = plottable,
+          ["description"] = description,
           ["isOff"] = lr.IsOff,
           ["isFrozen"] = lr.IsFrozen,
           ["isLocked"] = lr.IsLocked,
@@ -1232,6 +1255,7 @@ public static partial class AcadCommands
       return new Dictionary<string, object?> { ["count"] = layers.Count, ["layers"] = layers };
     });
   }
+
 
   public static Task<object?> CreateLayerAsync(JsonObject? parameters)
   {

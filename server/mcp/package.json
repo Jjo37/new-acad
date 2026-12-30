@@ -76,7 +76,7 @@
     "undici": "8.13.1",
     "cross-spawn": "^7.1.2",
     "css-what": "8.1.0",
-    "node-forge": "1.4.5",
+    "node-forge": "^1.6.0",
     "@anthropic-ai/mcpb": {
       "zod": "4.6.7"
     }
